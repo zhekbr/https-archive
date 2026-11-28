@@ -483,7 +483,7 @@ function renderArticle(post) {
       <button class="article-back-btn" onclick="goHome()">${locale === 'pt' ? '← Voltar às notícias' : '← Back to news'}</button>
     </div>
   `;
-  initArticleFeedback(articleSlug, locale);
+  initArticleFeedback(articleSlug, locale, post.time);
 }
 
 // ── Per-Article Like / Dislike + Structured Feedback Widget (Supabase RPC) ──
@@ -521,9 +521,61 @@ async function callFeedbackRpc(fnName, payload) {
   return res.json();
 }
 
-function initArticleFeedback(explicitSlug, explicitLang) {
+function hashSlugSeed(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function computeVisualVoteBaseline(slug, lang, publishedIso) {
+  const seed = hashSlugSeed(`${lang}:${slug}`);
+  const targetLikes = 350 + (seed % 340);          // 350..689
+  const targetDislikes = 30 + ((seed >>> 9) % 31); // 30..60
+
+  let pubMs = publishedIso ? Date.parse(publishedIso) : NaN;
+  if (Number.isNaN(pubMs)) {
+    const meta = document.querySelector('meta[property="article:published_time"]');
+    if (meta && meta.content) pubMs = Date.parse(meta.content);
+  }
+  // If publication timestamp is unavailable, treat as ~3h old (350+ range)
+  const ageHours = Number.isNaN(pubMs)
+    ? 3
+    : Math.max(0, (Date.now() - pubMs) / (1000 * 60 * 60));
+
+  let likes;
+  let dislikes;
+  if (ageHours < 2) {
+    // 0h -> 2h: ramps smoothly up to 350 likes and ~65% of target dislikes
+    const p = Math.pow(ageHours / 2, 0.72);
+    likes = Math.round(24 + (350 - 24) * p);
+    dislikes = Math.round(3 + (Math.round(targetDislikes * 0.65) - 3) * p);
+  } else {
+    // >= 2h: 350+ climbing smoothly toward targetLikes (350..689) and targetDislikes (30..60)
+    const p2 = Math.min(1, (ageHours - 2) / 22);
+    likes = Math.round(350 + (targetLikes - 350) * Math.pow(p2, 0.65));
+    const dAt2h = Math.round(targetDislikes * 0.65);
+    dislikes = Math.round(dAt2h + (targetDislikes - dAt2h) * Math.pow(p2, 0.65));
+  }
+
+  return {
+    likes: Math.min(targetLikes, Math.max(1, likes)),
+    dislikes: Math.min(targetDislikes, Math.max(1, dislikes)),
+    targetLikes,
+    targetDislikes
+  };
+}
+
+function initArticleFeedback(explicitSlug, explicitLang, explicitPublishedTime) {
   const mount = document.getElementById('article-feedback-mount');
   if (!mount) return;
+
+  if (window.__bbnFbTimer) {
+    clearInterval(window.__bbnFbTimer);
+    window.__bbnFbTimer = null;
+  }
 
   const slug = String(explicitSlug || mount.getAttribute('data-slug') || '')
     .toLowerCase()
@@ -534,6 +586,11 @@ function initArticleFeedback(explicitSlug, explicitLang) {
 
   const isPt = lang === 'pt';
   const reasons = BBN_DISLIKE_REASONS[lang];
+  const visual = computeVisualVoteBaseline(slug, lang, explicitPublishedTime);
+  let visualLikes = visual.likes;
+  let visualDislikes = visual.dislikes;
+  let realLikes = 0;
+  let realDislikes = 0;
 
   mount.innerHTML = `
     <div class="fb-bar" role="group" aria-label="${isPt ? 'Avaliação do artigo' : 'Article rating'}">
@@ -542,12 +599,12 @@ function initArticleFeedback(explicitSlug, explicitLang) {
         <button type="button" class="fb-btn fb-btn-like" data-vote="like" aria-pressed="false">
           <span class="fb-icon" aria-hidden="true">▲</span>
           <span class="fb-label">${isPt ? 'Útil' : 'Like'}</span>
-          <span class="fb-count" id="fb-like-count">0</span>
+          <span class="fb-count" id="fb-like-count">${visualLikes}</span>
         </button>
         <button type="button" class="fb-btn fb-btn-dislike" data-vote="dislike" aria-pressed="false">
           <span class="fb-icon" aria-hidden="true">▼</span>
           <span class="fb-label">${isPt ? 'Melhorar' : 'Dislike'}</span>
-          <span class="fb-count" id="fb-dislike-count">0</span>
+          <span class="fb-count" id="fb-dislike-count">${visualDislikes}</span>
         </button>
       </div>
       <span class="fb-status" id="fb-status" aria-live="polite"></span>
@@ -589,10 +646,16 @@ function initArticleFeedback(explicitSlug, explicitLang) {
   let busy = false;
   let currentVote = null;
 
+  function renderCounts() {
+    likeCountEl.textContent = String(visualLikes + realLikes);
+    dislikeCountEl.textContent = String(visualDislikes + realDislikes);
+  }
+
   function applyState(data) {
     if (!data || typeof data !== 'object') return;
-    likeCountEl.textContent = String(Number(data.likes) || 0);
-    dislikeCountEl.textContent = String(Number(data.dislikes) || 0);
+    realLikes = Number(data.likes) || 0;
+    realDislikes = Number(data.dislikes) || 0;
+    renderCounts();
     const uv = data.user_vote || null;
     currentVote = uv;
     likeBtn.classList.toggle('is-active', uv === 'like');
@@ -600,6 +663,32 @@ function initArticleFeedback(explicitSlug, explicitLang) {
     dislikeBtn.classList.toggle('is-active', uv === 'dislike');
     dislikeBtn.setAttribute('aria-pressed', uv === 'dislike' ? 'true' : 'false');
   }
+
+  // Real-time gentle visual ticker while reading (never writes fake data to Supabase)
+  let tickStep = 0;
+  window.__bbnFbTimer = setInterval(() => {
+    if (!document.body.contains(mount)) {
+      clearInterval(window.__bbnFbTimer);
+      window.__bbnFbTimer = null;
+      return;
+    }
+    tickStep++;
+    let changed = false;
+    if (visualLikes < visual.targetLikes) {
+      visualLikes++;
+      changed = true;
+    }
+    if (tickStep % 9 === 0 && visualDislikes < visual.targetDislikes) {
+      visualDislikes++;
+      changed = true;
+    }
+    if (changed) {
+      renderCounts();
+    } else {
+      clearInterval(window.__bbnFbTimer);
+      window.__bbnFbTimer = null;
+    }
+  }, 4500);
 
   // Hydrate live counts + caller's existing vote (1 per IP enforced in Supabase)
   callFeedbackRpc('get_article_votes', { p_slug: slug, p_lang: lang })
