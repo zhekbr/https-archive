@@ -18,21 +18,40 @@ const STOP_WORDS = new Set([
   'with', 'after', 'amid', 'over', 'into', 'new', 'says', 'raises', 'hits',
 ]);
 
-// Reject logos, flags, maps, diagrams, icons, watermarks, screens, animals, vintage/irrelevant shots
+// Reject logos, flags, maps, diagrams, icons, watermarks, screens, animals, kids/cosplay/family events, vintage/irrelevant shots
 const WIKIMEDIA_BLOCKED_RE =
-  /(logo|flag|map|coat[\s_-]of[\s_-]arms|seal|emblem|icon|banner|diagram|chart|signature|stamp|crest|badge|symbol|locator|outline|blank|vector|watermark|screenshot|headline|newspaper|cover|poster|living[\s_-]room|bedroom|kitchen|bathroom|selfie|wedding|church|monastery|cathedral|restaurant|food|menu|flower|garden|statue|painting|museum[\s_-]interior|gravestone|cemetery|bird|crow|raven|vulture|eagle|hawk|pigeon|duck|animal|dog|cat|insect|fish|cookie|login|signup|19[0-8]\d)/i;
+  /(logo|flag|map|coat[\s_-]of[\s_-]arms|seal|emblem|icon|banner|diagram|chart|signature|stamp|crest|badge|symbol|locator|outline|blank|vector|watermark|screenshot|headline|newspaper|cover|poster|living[\s_-]room|bedroom|kitchen|bathroom|selfie|wedding|church|monastery|cathedral|restaurant|food|menu|flower|garden|statue|painting|museum[\s_-]interior|gravestone|cemetery|bird|crow|raven|vulture|eagle|hawk|pigeon|duck|animal|dog|cat|insect|fish|cookie|login|signup|child|kid|boy|girl|toddler|baby|family|cosplay|costume|halloween|parade|festival|toy|school|playground|mascot|cartoon|comic|open[\s_-]house|airshow[\s_-]crowd|19[0-8]\d)/i;
 
 const VISION_GROQ_MODEL = process.env.VISION_GROQ_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
 const VISION_OPENROUTER_MODELS = [
   'nvidia/nemotron-3.5-super-vl:free',
   'google/gemma-4-26b-a4b-it:free',
   'google/gemma-4-31b-it:free',
+  'google/gemini-2.5-flash-lite',
 ];
 const MIN_IMAGE_SCORE = parseInt(process.env.BBN_MIN_IMAGE_SCORE || '7', 10);
 const MAX_IMAGE_CANDIDATES_TO_JUDGE = parseInt(process.env.BBN_MAX_IMAGE_JUDGE || '6', 10);
 
 // Persistent anti-repeat background image history stored in private Supabase `system_tokens`
 const sessionUsedImages = new Set();
+
+function normalizeImageKey(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  // Pexels photo ID normalization (e.g. pexels-photo-123456.jpeg -> pexels:123456)
+  const pexelsMatch = s.match(/pexels-photo-(\d+)/i);
+  if (pexelsMatch) return `pexels:${pexelsMatch[1]}`;
+  // Wikimedia thumb normalization (strip /thumb/ and /1280px-... so same file at different widths matches)
+  const wikiMatch = s.match(/upload\.wikimedia\.org\/wikipedia\/commons\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)/i);
+  if (wikiMatch) return `wiki:${decodeURIComponent(wikiMatch[1]).toLowerCase()}`;
+  return s.toLowerCase();
+}
+
+function isImageUsed(url, usedSet) {
+  if (!url) return false;
+  const key = normalizeImageKey(url);
+  return usedSet.has(url) || (key && usedSet.has(key));
+}
 
 async function loadUsedBackgroundImages({ supabaseUrl, serviceRoleKey }) {
   const used = new Set(sessionUsedImages);
@@ -52,7 +71,12 @@ async function loadUsedBackgroundImages({ supabaseUrl, serviceRoleKey }) {
     if (!raw) return used;
     const arr = JSON.parse(raw);
     if (Array.isArray(arr)) {
-      for (const u of arr) used.add(String(u));
+      for (const u of arr) {
+        const s = String(u);
+        used.add(s);
+        const k = normalizeImageKey(s);
+        if (k) used.add(k);
+      }
     }
   } catch {
     // ignore read error
@@ -62,12 +86,17 @@ async function loadUsedBackgroundImages({ supabaseUrl, serviceRoleKey }) {
 
 async function recordUsedBackgroundImage({ url, usedSet, supabaseUrl, serviceRoleKey }) {
   if (!url) return;
+  const key = normalizeImageKey(url);
   sessionUsedImages.add(url);
   usedSet.add(url);
+  if (key) {
+    sessionUsedImages.add(key);
+    usedSet.add(key);
+  }
   if (!supabaseUrl || !serviceRoleKey) return;
   try {
     const cleanUrl = supabaseUrl.replace(/\/+$/, '');
-    const pruned = Array.from(usedSet).slice(-200);
+    const pruned = Array.from(usedSet).slice(-300);
     await fetch(`${cleanUrl}/rest/v1/system_tokens?on_conflict=service`, {
       method: 'POST',
       signal: AbortSignal.timeout(10000),
@@ -166,7 +195,7 @@ export async function searchWikimediaCandidates(query, maxResults = 6, usedUrls 
 
       const url = info.thumburl || info.url || '';
       if (!/^https?:\/\//i.test(url)) continue;
-      if (usedUrls.has(url)) continue;
+      if (isImageUsed(url, usedUrls)) continue;
 
       if (WIKIMEDIA_BLOCKED_RE.test(title) || WIKIMEDIA_BLOCKED_RE.test(url)) continue;
 
@@ -229,7 +258,7 @@ export async function searchPexelsCandidates(queryOrHeadline, pexelsApiKey, maxR
       for (const p of json?.photos || []) {
         const photoUrl = p?.src?.large2x || p?.src?.large || p?.src?.original;
         const previewUrl = p?.src?.medium || photoUrl;
-        if (!photoUrl || seenUrls.has(photoUrl) || usedUrls.has(photoUrl)) continue;
+        if (!photoUrl || seenUrls.has(photoUrl) || isImageUsed(photoUrl, usedUrls)) continue;
         seenUrls.add(photoUrl);
         results.push({
           url: photoUrl,
@@ -271,10 +300,10 @@ NEWS HEADLINE: ${headline}
 NEWS SUMMARY: ${String(summary || '').slice(0, 260)}
 
 Score the image from 1 to 10:
-- 9-10: Sharp, dramatic, well-lit editorial photo with ONE clear focal point (recognizable leader, government/central bank building, military/energy/port scene, financial market/city) directly matching THIS news. Zero text, zero watermarks.
-- 7-8: Clean, sharp, professional photo with a clear subject matching the topic and scale. Good lighting/contrast on mobile.
-- 4-6: Generic, low-contrast, too dark/muddy, mismatched scale (e.g. small concrete mixer for a megaproject), or weak focal point.
-- 1-3 (AUTOMATIC REJECT): Computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks, random birds/animals, vintage black-and-white old photos, nearly pitch-black frames, blurry shots, or unrelated rooms/churches.
+- 9-10: Sharp, dramatic, well-lit editorial photo with ONE clear focal point directly matching THIS exact story (recognizable military/defense scene for attacks/drones, clean financial/crypto/chart/exchange visual for token crashes, government/central bank building for policy, energy/port for oil). Zero text, zero watermarks.
+- 7-8: Clean, sharp, professional photo with a clear subject strictly matching the topic, mood, and scale. Good lighting/contrast on mobile.
+- 4-6: Generic, low-contrast, too dark/washed-out, mismatched scale, or weak focal point.
+- 1-3 (AUTOMATIC REJECT): ANY photo that contradicts or mismatches the headline's tone or subject! Specifically REJECT: children, kids, families, cosplay/costumes, festivals, smiling civilians or airshow/open-house crowds on military/war/attack news; computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks, random birds/animals, vintage black-and-white photos, overly dark/muddy frames, blurry shots, or unrelated rooms/churches.
 
 Return ONLY a valid JSON object:
 {"score": 7, "has_watermark": false, "reason": "max 12 words explaining why"}`;

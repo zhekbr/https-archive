@@ -899,7 +899,7 @@ LANGUAGE: ALL fields MUST be written strictly in ${langName}.
 Return ONLY a flat JSON object with these exact keys:
 {
   "headline": "High-impact clickable title without markdown asterisks",
-  "image_headline": "STRICTLY 4 to 7 English words, complete punchy cover headline showing shock/consequence (NEVER truncated, NO trailing ellipsis, NO period, NO vague jargon). Follow these patterns: Geopolitics='TRUMP PRESSES PUTIN TO PULL BACK'; Macro/Crypto='YEN FUNDING SQUEEZE HITS BITCOIN'; Regulation/Tech='UK RULES BLOCK RETAIL DEFI ACCESS'",
+  "image_headline": "STRICTLY 4 to 7 English words, ultra-direct high-contrast cover headline showing the concrete shock/number/consequence (NEVER truncated, NO trailing ellipsis, NO period, NO vague phrasing). MANDATORY: include the key number, percentage, price, or count from the story whenever one exists! Examples: Token/Market='WLFI CRASHES 50% TO $0.016' or 'BITCOIN SLIDES UNDER $59K'; Defense/Geopolitics='6 DRONES HIT US BASE IN IRAN ESCALATION' or 'DRONE SWARM STRIKES US BASE'; Macro='YEN FUNDING SQUEEZE HITS BITCOIN'; Regulation='UK RULES BLOCK RETAIL DEFI ACCESS'",
   "hook": "One sharp, authoritative lead sentence summarizing the core shock",
   "summary": "2 to 3 sentence executive summary",
   "article_lead": "2 to 3 rich, detailed introductory paragraphs covering what happened, who is involved, and why it matters immediately (separate paragraphs with \\n\\n; do not repeat the headline)",
@@ -909,8 +909,8 @@ Return ONLY a flat JSON object with these exact keys:
   "insight": "2 to 3 deep analytical paragraphs explaining how this development impacts Bitcoin, crypto liquidity, institutional flows, and global markets (separate paragraphs with \\n\\n)",
   "market_reaction": "Detailed description of immediate price, bond, oil, FX, or crypto market reaction mentioned in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
   "tag": "#Hashtag1 #Hashtag2 #Hashtag3 #Hashtag4",
-  "wikimedia_query": "2 to 4 English words naming the EXACT landmark, megaproject, leader, military base, or city in the story (e.g. 'Huajiang Canyon Bridge', 'Kyiv Ukraine', 'Donald Trump', 'Federal Reserve Washington') — NEVER generic words like 'construction' or 'people'",
-  "pexels_query": "2 to 4 English words for a dramatic, high-scale editorial scene matching the exact scale of the story (e.g. 'giant suspension bridge canyon', 'fighter jet military runway', 'oil tanker ocean', 'bitcoin dark chart') — NEVER small-scale generic scenes like 'concrete mixer', 'construction worker', or 'office meeting'"
+  "wikimedia_query": "2 to 4 English words naming the EXACT landmark, military hardware/aircraft/drone/warship, central bank, exchange, or city in the story (e.g. 'MQ-9 Reaper drone', 'Pentagon Washington', 'Federal Reserve Washington', 'Strait of Hormuz tanker'). IMPORTANT: Do NOT default to 'Donald Trump' for crypto tokens, DeFi, tariffs, or market news — use financial/crypto/capitol/institution subjects instead; only query a politician's name if the story is strictly a live speech or diplomatic summit. NEVER use generic words like 'base', 'construction', or 'people'",
+  "pexels_query": "2 to 4 English words for a dramatic, high-contrast editorial scene matching the exact subject and tone of the story (e.g. 'crypto trading chart red dark', 'military jet radar night', 'oil tanker ocean', 'stock exchange floor') — NEVER small-scale, casual, family, or generic office scenes"
 }
 
 RAW NEWS DATA:
