@@ -453,7 +453,6 @@ footer {
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     scroll-behavior: auto;
-    scroll-snap-type: x proximity;
     padding: 0 0.75rem;
   }
   .scroll-row::-webkit-scrollbar {
@@ -488,7 +487,7 @@ footer {
     height: auto;
     min-height: 112px;
     padding: 0.7rem 0.85rem;
-    scroll-snap-align: start;
+    scroll-snap-align: unset;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
