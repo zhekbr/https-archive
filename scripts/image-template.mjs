@@ -26,13 +26,11 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
   const contentPad = isVertical ? '320px 195px 460px 88px' : '64px 72px';
   const badgeTop = isVertical ? '310px' : '48px';
   const badgeLeft = isVertical ? '88px' : '64px';
-  const sideBarBottom = isVertical ? '460px' : '64px';
-  const sideBarLeft = isVertical ? '88px' : '64px';
-  const watermarkBottom = isVertical ? '466px' : '72px';
-  const watermarkLeft = isVertical ? '110px' : '86px';
-  const titleBoxHeight = isVertical ? '440px' : '400px';
-  const maxFont = isVertical ? 62 : 52;
-  const minFont = isVertical ? 30 : 24;
+  const sideBarBottom = '64px';
+  const sideBarLeft = '64px';
+  const titleBoxHeight = isVertical ? '560px' : '460px';
+  const maxFont = isVertical ? 124 : 104;
+  const minFont = isVertical ? 56 : 46;
   const textAlign = isVertical ? 'left' : 'right';
   const flexAlign = isVertical ? 'flex-start' : 'flex-end';
 
@@ -191,7 +189,7 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
     .subline-text {
       font-family: 'Inter', sans-serif;
       font-weight: 700;
-      font-size: 20px;
+      font-size: 24px;
       color: #F7931A;
       letter-spacing: 5px;
       text-transform: uppercase;
@@ -206,18 +204,6 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
       height: 76px;
       background: #F7931A;
       border-radius: 2px;
-    }
-
-    .watermark {
-      position: absolute;
-      bottom: ${watermarkBottom};
-      left: ${watermarkLeft};
-      font-family: 'Inter', sans-serif;
-      font-size: 14px;
-      font-weight: 700;
-      color: rgba(255,255,255,0.65);
-      letter-spacing: 2px;
-      text-transform: uppercase;
     }
   </style>
 </head>
@@ -234,8 +220,7 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
       </div>
     </div>
 
-    <div class="side-bar"></div>
-    <div class="watermark">bbnews.cc</div>
+    ${isVertical ? '' : '<div class="side-bar"></div>'}
 
     <div class="content">
       <div class="title-box" id="titleBox">
