@@ -1125,7 +1125,8 @@ function generateRootIndexHtml() {
   <link rel="alternate" hreflang="pt-BR" href="${CONFIG.baseUrl}/pt/">
   <link rel="alternate" hreflang="x-default" href="${CONFIG.baseUrl}/en/">
   <meta http-equiv="refresh" content="0;url=/en/">
-  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico?v=2" type="image/x-icon">
   <script>
     (function() {
       try {
@@ -1631,6 +1632,11 @@ async function build() {
   }
 
   // Favicon & Robots
+  const favSvgSrc = join(__dirname, 'public', 'favicon.svg');
+  if (existsSync(favSvgSrc)) {
+    cpSync(favSvgSrc, join(DIST_DIR, 'favicon.svg'), { force: true });
+    console.log('📦 Copied favicon.svg');
+  }
   const favSrc = join(__dirname, 'public', 'favicon.ico');
   if (existsSync(favSrc)) {
     cpSync(favSrc, join(DIST_DIR, 'favicon.ico'), { force: true });
