@@ -632,30 +632,9 @@ function initArticleFeedback(explicitSlug, explicitLang) {
     }
   });
 
-  dislikeBtn.addEventListener('click', async () => {
+  dislikeBtn.addEventListener('click', () => {
     if (busy) return;
-    // YouTube-style toggle: clicking Dislike again when already disliked removes the dislike
-    if (currentVote === 'dislike' && panel.hidden) {
-      busy = true;
-      statusEl.textContent = isPt ? 'Removendo...' : 'Removing...';
-      try {
-        const updated = await callFeedbackRpc('submit_article_vote', {
-          p_slug: slug,
-          p_lang: lang,
-          p_vote: 'remove',
-          p_reasons: [],
-          p_comment: ''
-        });
-        applyState(updated);
-        statusEl.textContent = isPt ? 'Avaliação removida.' : 'Vote removed.';
-      } catch (err) {
-        statusEl.textContent = isPt ? 'Erro ao remover voto.' : 'Could not remove vote.';
-        console.warn('[BBN Feedback] Remove dislike failed:', err.message);
-      } finally {
-        busy = false;
-      }
-      return;
-    }
+    // Keep dislike recorded so valuable editorial feedback is never lost; clicking again toggles the form to view/update feedback
     panel.hidden = !panel.hidden;
     if (!panel.hidden && commentEl) {
       statusEl.textContent = '';
@@ -767,7 +746,7 @@ function goHome() {
   }
   try { history.pushState(null, '', targetUrl); } catch (e) { window.location.href = targetUrl; return; }
   showPage('page-home');
-  document.title = locale === 'pt' ? 'BBN – Bitcoin Brasil News | Cripto, Mercado e Geopolítica' : 'BBN – Bitcoin Brasil News | Crypto, Markets & Geopolitics';
+  document.title = locale === 'pt' ? 'Bitcoin Brasil News | Cripto, Mercado e Geopolítica' : 'Bitcoin Brasil News | Crypto, Markets & Geopolitics';
   closePanel();
 }
 
@@ -784,7 +763,7 @@ function goArchive() {
   }
   try { history.pushState(null, '', targetUrl); } catch (e) { window.location.href = targetUrl; return; }
   showPage('page-archive');
-  document.title = locale === 'pt' ? 'Arquivo de Notícias | BBN – Bitcoin Brasil News' : 'News Archive | BBN – Bitcoin Brasil News';
+  document.title = locale === 'pt' ? 'Arquivo de Notícias | Bitcoin Brasil News' : 'News Archive | Bitcoin Brasil News';
   closePanel();
 }
 
@@ -901,7 +880,7 @@ function routeFromURL() {
   }
 
   showPage('page-home');
-  document.title = locale === 'pt' ? 'BBN – Bitcoin Brasil News | Cripto, Mercado e Geopolítica' : 'BBN – Bitcoin Brasil News | Crypto, Markets & Geopolitics';
+  document.title = locale === 'pt' ? 'Bitcoin Brasil News | Cripto, Mercado e Geopolítica' : 'Bitcoin Brasil News | Crypto, Markets & Geopolitics';
 }
 function clientExtractTags(title, content) {
   const text = `${title} ${content}`.toLowerCase();

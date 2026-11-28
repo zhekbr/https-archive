@@ -51,11 +51,11 @@ const VERSION = Date.now().toString();
 const I18N = {
   en: {
     htmlLang: 'en',
-    homeTitle: 'BBN - Bitcoin Brasil News | Crypto, Markets & Geopolitics',
+    homeTitle: 'Bitcoin Brasil News | Crypto, Markets & Geopolitics',
     homeDesc: 'Real-time news on Bitcoin, cryptocurrency markets, and global geopolitics. Breaking news powered by Nostr.',
-    archiveTitle: 'News Archive | BBN – Bitcoin Brasil News',
+    archiveTitle: 'News Archive | Bitcoin Brasil News',
     archiveDesc: 'Complete archive of all news published by BBN – Bitcoin Brasil News. Search and filter by Bitcoin, markets, and geopolitics.',
-    privacyTitle: 'Privacy Policy | BBN – Bitcoin Brasil News',
+    privacyTitle: 'Privacy Policy | Bitcoin Brasil News',
     privacyDesc: 'Privacy Policy for BBN – Bitcoin Brasil News. Learn how we protect your data and our commitment to privacy-first principles.',
     navHome: 'Home',
     navArchive: 'Archive',
@@ -87,11 +87,11 @@ const I18N = {
   },
   pt: {
     htmlLang: 'pt-BR',
-    homeTitle: 'BBN - Bitcoin Brasil News | Cripto, Mercado e Geopolítica',
+    homeTitle: 'Bitcoin Brasil News | Cripto, Mercado e Geopolítica',
     homeDesc: 'Notícias em tempo real sobre Bitcoin, mercados e geopolítica. Breaking news do mercado cripto global, powered by Nostr.',
-    archiveTitle: 'Arquivo de Notícias | BBN – Bitcoin Brasil News',
+    archiveTitle: 'Arquivo de Notícias | Bitcoin Brasil News',
     archiveDesc: 'Arquivo completo de todas as notícias publicadas pelo BBN – Bitcoin Brasil News. Busque e filtre por Bitcoin, mercado e geopolítica.',
-    privacyTitle: 'Política de Privacidade | BBN – Bitcoin Brasil News',
+    privacyTitle: 'Política de Privacidade | Bitcoin Brasil News',
     privacyDesc: 'Política de Privacidade do BBN – Bitcoin Brasil News. Conheça como protegemos seus dados e nosso compromisso com a privacidade.',
     navHome: 'Início',
     navArchive: 'Arquivo',
@@ -797,7 +797,7 @@ function generateTagArchivePage(tagEntry, template, lang, groupedTags, topTags, 
   const canonicalUrl = `${CONFIG.baseUrl}/${lang}/tag/${tagEntry.slug}`;
   const ogImage = CONFIG.baseUrl + CONFIG.defaultOgImage;
   const tagLabel = tagEntry.label;
-  const pageTitle = `#${tagLabel} – ${dict.tagArchiveTitle} | BBN – Bitcoin Brasil News`;
+  const pageTitle = `#${tagLabel} – ${dict.tagArchiveTitle} | Bitcoin Brasil News`;
   const pageDesc = `${dict.tagArchiveDesc}${tagLabel}. ${tagEntry.articles.length} ${dict.articlesTaggedText}.`;
 
   // Bidirectional hreflang calculation
@@ -890,7 +890,7 @@ function generateRegionArchivePage(region, template, lang, groupedTags, topTags,
   const regSlug = isPt ? region.slugPt : region.slugEn;
   const regLabel = isPt ? region.labelPt : region.labelEn;
   const canonicalUrl = `${CONFIG.baseUrl}/${lang}/${prefix}/${regSlug}`;
-  const pageTitle = `${regLabel} – ${dict.regionArchiveTitle} | BBN – Bitcoin Brasil News`;
+  const pageTitle = `${regLabel} – ${dict.regionArchiveTitle} | Bitcoin Brasil News`;
   const pageDesc = `${dict.regionArchiveDesc}${regLabel}. ${articles.length} ${dict.articlesTaggedText}.`;
 
   // Bidirectional hreflang
