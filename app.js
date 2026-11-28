@@ -848,12 +848,40 @@ function processArticleRows(rows) {
   });
 }
 
-async function fetchFromSupabase() {
+const BBN_CACHE_TTL_MS = 2 * 60 * 1000;
+
+function readCachedArticles(locale) {
+  try {
+    const raw = sessionStorage.getItem(`bbn_articles_${locale}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    if (Date.now() - (parsed.ts || 0) > BBN_CACHE_TTL_MS) return null;
+    return parsed.items;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedArticles(locale, items) {
+  try {
+    if (!Array.isArray(items) || items.length === 0) return;
+    sessionStorage.setItem(
+      `bbn_articles_${locale}`,
+      JSON.stringify({ ts: Date.now(), items: items.slice(0, 60) })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function fetchFromSupabase(limit = 60) {
   const locale = getCurrentLocale();
   const primaryTable = locale === 'pt' ? 'artigos' : 'articles';
-  
+  const safeLimit = Math.max(10, Math.min(500, parseInt(limit, 10) || 60));
+
   async function fetchTable(table) {
-    const url = `${SUPABASE_URL}/rest/v1/${table}?order=created_at.desc&limit=500&select=*`;
+    const url = `${SUPABASE_URL}/rest/v1/${table}?order=created_at.desc&limit=${safeLimit}&select=*`;
     const res = await fetch(url, {
       headers: {
         'apikey': SUPABASE_ANON_KEY,
@@ -922,13 +950,18 @@ async function fetchFromSupabase() {
   }).filter(isValidClientArticle);
 }
 
-async function loadArticles() {
+async function loadArticles(options = {}) {
+  const locale = getCurrentLocale();
+  const isArchivePage = Boolean(document.getElementById('archive-grid')) && window.location.pathname.includes('/archive');
+  const limit = options.limit || (isArchivePage ? 300 : 60);
+
   try {
-    // Primary source: Supabase (always up to date)
-    const rawArticles = await fetchFromSupabase();
+    // Primary source: Supabase (fast lightweight limit=60 on home, 300 on archive)
+    const rawArticles = await fetchFromSupabase(limit);
     const articles = (rawArticles || []).filter(isValidClientArticle);
     processArticleRows(articles);
-    console.log(`[BBN] Loaded ${articles.length} articles from Supabase`);
+    writeCachedArticles(locale, articles);
+    console.log(`[BBN] Loaded ${articles.length} articles from Supabase (limit=${limit})`);
     return articles;
   } catch (supErr) {
     console.warn('[BBN] Supabase fetch failed, falling back to articles.json:', supErr.message);
@@ -1631,6 +1664,21 @@ async function init() {
   const isArticleUrl = window.location.pathname.includes('/news/');
   const isTagArchive = Boolean(document.getElementById('page-tag-archive'));
 
+  // Instant 0ms render from sessionStorage cache when returning/reloading within 2 min
+  let renderedFromCache = false;
+  if (!isPreRendered && !isArticleUrl) {
+    const cached = readCachedArticles(locale);
+    if (cached && cached.length > 0) {
+      processArticleRows(cached);
+      populateTicker(cached);
+      const cachedHome = [...cached]
+        .sort((a, b) => new Date(b.time) - new Date(a.time))
+        .slice(0, 60);
+      populateRows(cachedHome);
+      renderedFromCache = true;
+    }
+  }
+
   if (isArticleUrl && !isPreRendered) {
     showPage('page-article');
     const container = document.getElementById('article-container');
@@ -1641,12 +1689,19 @@ async function init() {
           <div style="font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem; color: #888;">Loading article...</div>
         </div>`;
     }
-  } else if (!isPreRendered) {
+  } else if (!isPreRendered && !renderedFromCache) {
     showSkeletons();
   }
 
   try {
-    const noticias = await loadArticles();
+    let noticias = await loadArticles();
+    // If landing directly on an older article URL not in the latest 60, load deeper archive
+    if (isArticleUrl && !isPreRendered) {
+      const urlSlug = window.location.pathname.split('/news/')[1]?.replace(/\/+$/, '') || '';
+      if (urlSlug && !slugMap[urlSlug]) {
+        noticias = await loadArticles({ limit: 300 });
+      }
+    }
     if (noticias.length > 0) {
       populateTicker(noticias);
       // Show the most recent 60 articles on the homepage regardless of age.
