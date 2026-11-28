@@ -587,12 +587,14 @@ function initArticleFeedback(explicitSlug, explicitLang) {
   const submitBtn = mount.querySelector('#fb-submit-btn');
 
   let busy = false;
+  let currentVote = null;
 
   function applyState(data) {
     if (!data || typeof data !== 'object') return;
     likeCountEl.textContent = String(Number(data.likes) || 0);
     dislikeCountEl.textContent = String(Number(data.dislikes) || 0);
     const uv = data.user_vote || null;
+    currentVote = uv;
     likeBtn.classList.toggle('is-active', uv === 'like');
     likeBtn.setAttribute('aria-pressed', uv === 'like' ? 'true' : 'false');
     dislikeBtn.classList.toggle('is-active', uv === 'dislike');
@@ -608,17 +610,20 @@ function initArticleFeedback(explicitSlug, explicitLang) {
     if (busy) return;
     busy = true;
     panel.hidden = true;
+    const nextVote = currentVote === 'like' ? 'remove' : 'like';
     statusEl.textContent = isPt ? 'Salvando...' : 'Saving...';
     try {
       const updated = await callFeedbackRpc('submit_article_vote', {
         p_slug: slug,
         p_lang: lang,
-        p_vote: 'like',
+        p_vote: nextVote,
         p_reasons: [],
         p_comment: ''
       });
       applyState(updated);
-      statusEl.textContent = isPt ? 'Obrigado pelo feedback!' : 'Thanks for your feedback!';
+      statusEl.textContent = nextVote === 'remove'
+        ? (isPt ? 'Avaliação removida.' : 'Vote removed.')
+        : (isPt ? 'Obrigado pelo feedback!' : 'Thanks for your feedback!');
     } catch (err) {
       statusEl.textContent = isPt ? 'Erro ao registrar voto.' : 'Could not save vote.';
       console.warn('[BBN Feedback] Like failed:', err.message);
@@ -627,7 +632,30 @@ function initArticleFeedback(explicitSlug, explicitLang) {
     }
   });
 
-  dislikeBtn.addEventListener('click', () => {
+  dislikeBtn.addEventListener('click', async () => {
+    if (busy) return;
+    // YouTube-style toggle: clicking Dislike again when already disliked removes the dislike
+    if (currentVote === 'dislike' && panel.hidden) {
+      busy = true;
+      statusEl.textContent = isPt ? 'Removendo...' : 'Removing...';
+      try {
+        const updated = await callFeedbackRpc('submit_article_vote', {
+          p_slug: slug,
+          p_lang: lang,
+          p_vote: 'remove',
+          p_reasons: [],
+          p_comment: ''
+        });
+        applyState(updated);
+        statusEl.textContent = isPt ? 'Avaliação removida.' : 'Vote removed.';
+      } catch (err) {
+        statusEl.textContent = isPt ? 'Erro ao remover voto.' : 'Could not remove vote.';
+        console.warn('[BBN Feedback] Remove dislike failed:', err.message);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
     panel.hidden = !panel.hidden;
     if (!panel.hidden && commentEl) {
       statusEl.textContent = '';
