@@ -2040,3 +2040,91 @@ footer {
     font-size: 0.72rem;
   }
 }
+
+/* ══════════════════════════════════════════════
+   ENHANCED HOMEPAGE PREVIEW DRAWER + FEEDBACK
+   ══════════════════════════════════════════════ */
+.panel-enhanced {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.panel-date {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.62rem;
+  color: #777;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 0.25rem;
+}
+
+.panel-title-wrap {
+  font-family: 'Sora', sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.panel-headline {
+  display: block;
+  color: #111;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.32;
+}
+
+.panel-summary {
+  font-weight: 400;
+  font-size: 0.84rem;
+  color: #444;
+  margin-top: 0.3rem;
+  line-height: 1.52;
+  max-width: 82ch;
+}
+
+.panel-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.panel-controls-row .panel-actions {
+  margin-top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.panel-feedback-mount {
+  flex: 1 1 320px;
+}
+
+.fb-bar-compact {
+  justify-content: flex-end;
+  gap: 0.55rem 0.75rem;
+}
+
+.panel-feedback-mount .fb-dislike-panel {
+  margin-top: 0.75rem;
+  background: #fff;
+}
+
+@media (max-width: 768px) {
+  .fb-bar-compact {
+    justify-content: flex-start;
+  }
+  .panel-feedback-mount {
+    flex: 1 1 100%;
+  }
+  .panel-headline {
+    font-size: 0.96rem;
+  }
+  .panel-summary {
+    font-size: 0.8rem;
+  }
+}

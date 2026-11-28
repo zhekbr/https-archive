@@ -568,8 +568,8 @@ function computeVisualVoteBaseline(slug, lang, publishedIso) {
   };
 }
 
-function initArticleFeedback(explicitSlug, explicitLang, explicitPublishedTime) {
-  const mount = document.getElementById('article-feedback-mount');
+function initArticleFeedback(explicitSlug, explicitLang, explicitPublishedTime, targetEl) {
+  const mount = targetEl || document.getElementById('article-feedback-mount');
   if (!mount) return;
 
   if (window.__bbnFbTimer) {
@@ -585,6 +585,7 @@ function initArticleFeedback(explicitSlug, explicitLang, explicitPublishedTime) 
   if (!slug || slug.length < 2) return;
 
   const isPt = lang === 'pt';
+  const isCompact = mount.classList.contains('panel-feedback-mount');
   const reasons = BBN_DISLIKE_REASONS[lang];
   const visual = computeVisualVoteBaseline(slug, lang, explicitPublishedTime);
   let visualLikes = visual.likes;
@@ -593,23 +594,23 @@ function initArticleFeedback(explicitSlug, explicitLang, explicitPublishedTime) 
   let realDislikes = 0;
 
   mount.innerHTML = `
-    <div class="fb-bar" role="group" aria-label="${isPt ? 'Avaliação do artigo' : 'Article rating'}">
+    <div class="fb-bar${isCompact ? ' fb-bar-compact' : ''}" role="group" aria-label="${isPt ? 'Avaliação do artigo' : 'Article rating'}">
       <span class="fb-prompt">${isPt ? 'Esta matéria foi útil?' : 'Was this article helpful?'}</span>
       <div class="fb-actions">
         <button type="button" class="fb-btn fb-btn-like" data-vote="like" aria-pressed="false">
           <span class="fb-icon" aria-hidden="true">▲</span>
           <span class="fb-label">${isPt ? 'Útil' : 'Like'}</span>
-          <span class="fb-count" id="fb-like-count">${visualLikes}</span>
+          <span class="fb-count fb-like-count" ${isCompact ? '' : 'id="fb-like-count"'}>${visualLikes}</span>
         </button>
         <button type="button" class="fb-btn fb-btn-dislike" data-vote="dislike" aria-pressed="false">
           <span class="fb-icon" aria-hidden="true">▼</span>
           <span class="fb-label">${isPt ? 'Melhorar' : 'Dislike'}</span>
-          <span class="fb-count" id="fb-dislike-count">${visualDislikes}</span>
+          <span class="fb-count fb-dislike-count" ${isCompact ? '' : 'id="fb-dislike-count"'}>${visualDislikes}</span>
         </button>
       </div>
-      <span class="fb-status" id="fb-status" aria-live="polite"></span>
+      <span class="fb-status" aria-live="polite"></span>
     </div>
-    <form class="fb-dislike-panel" id="fb-dislike-panel" hidden>
+    <form class="fb-dislike-panel" hidden>
       <div class="fb-panel-title">${isPt ? 'O que faltou ou pode melhorar nesta matéria?' : 'What was missing or could be improved?'}</div>
       <div class="fb-reasons">
         ${reasons.map(r => `
@@ -621,27 +622,26 @@ function initArticleFeedback(explicitSlug, explicitLang, explicitPublishedTime) 
       </div>
       <textarea
         class="fb-textarea"
-        id="fb-comment"
         rows="2"
         maxlength="500"
         placeholder="${isPt ? 'Conte para o BBN o que você sentiu falta (opcional)...' : 'Tell BBN what you expected or missed (optional)...'}"
       ></textarea>
       <div class="fb-panel-footer">
-        <button type="button" class="fb-cancel-btn" id="fb-cancel-btn">${isPt ? 'Cancelar' : 'Cancel'}</button>
-        <button type="submit" class="fb-submit-btn" id="fb-submit-btn">${isPt ? 'Enviar avaliação' : 'Send feedback'}</button>
+        <button type="button" class="fb-cancel-btn">${isPt ? 'Cancelar' : 'Cancel'}</button>
+        <button type="submit" class="fb-submit-btn">${isPt ? 'Enviar avaliação' : 'Send feedback'}</button>
       </div>
     </form>
   `;
 
   const likeBtn = mount.querySelector('.fb-btn-like');
   const dislikeBtn = mount.querySelector('.fb-btn-dislike');
-  const likeCountEl = mount.querySelector('#fb-like-count');
-  const dislikeCountEl = mount.querySelector('#fb-dislike-count');
-  const statusEl = mount.querySelector('#fb-status');
-  const panel = mount.querySelector('#fb-dislike-panel');
-  const commentEl = mount.querySelector('#fb-comment');
-  const cancelBtn = mount.querySelector('#fb-cancel-btn');
-  const submitBtn = mount.querySelector('#fb-submit-btn');
+  const likeCountEl = mount.querySelector('.fb-like-count');
+  const dislikeCountEl = mount.querySelector('.fb-dislike-count');
+  const statusEl = mount.querySelector('.fb-status');
+  const panel = mount.querySelector('.fb-dislike-panel');
+  const commentEl = mount.querySelector('.fb-textarea');
+  const cancelBtn = mount.querySelector('.fb-cancel-btn');
+  const submitBtn = mount.querySelector('.fb-submit-btn');
 
   let busy = false;
   let currentVote = null;
@@ -1312,27 +1312,32 @@ function cardTemplate(item, votesMap) {
   `;
 }
 function panelTemplate(item) {
-  const dt = new Date(item.time).toLocaleString('en-US', {
+  const locale = getCurrentLocale();
+  const isPt = locale === 'pt';
+  const dt = new Date(item.time).toLocaleString(isPt ? 'pt-BR' : 'en-US', {
     weekday: 'short', day: '2-digit', month: '2-digit',
     year: 'numeric', hour: '2-digit', minute: '2-digit'
   });
   const isMobile = window.innerWidth <= 600;
-  const summaryText = isMobile && item.summary.length > 100
-    ? item.summary.substring(0, 100).trim() + '…'
+  const summaryText = isMobile && item.summary.length > 140
+    ? item.summary.substring(0, 140).trim() + '…'
     : item.summary;
   return `
-    <div class="panel-grid">
-      <div>
-        <div style="font-family:'IBM Plex Mono',monospace;font-size:0.52rem;color:#888;letter-spacing:0.1em;margin-bottom:0.15rem;">${dt}</div>
-        <div class="panel-hook" style="font-family:'Sora',sans-serif;font-size:0.95rem;letter-spacing:normal;text-transform:none;line-height:1.3;">
-          <strong style="color:#000;">${esc(item.headline)}</strong>
-          <div style="font-weight:400;font-size:0.78rem;color:#555;margin-top:0.15rem;line-height:1.4;">${inlineFormat(summaryText)}</div>
+    <div class="panel-grid panel-enhanced">
+      <div class="panel-body-col">
+        <div class="panel-date">${dt}</div>
+        <div class="panel-hook panel-title-wrap">
+          <strong class="panel-headline">${esc(item.headline)}</strong>
+          <div class="panel-summary">${inlineFormat(summaryText)}</div>
         </div>
       </div>
-      <div class="panel-actions" style="margin-top:0.3rem;">
-        <a class="panel-btn btn-primary"
-           href="/${getCurrentLocale()}/news/${encodeURIComponent(item._slug)}" data-article-slug="${esc(item._slug)}">${getCurrentLocale() === 'pt' ? '→ Ler artigo completo' : '→ Read full article'}</a>
-        <button class="panel-btn btn-ghost" onclick="closePanel()">${getCurrentLocale() === 'pt' ? '✕ Fechar' : '✕ Close'}</button>
+      <div class="panel-controls-row">
+        <div class="panel-actions">
+          <a class="panel-btn btn-primary"
+             href="/${locale}/news/${encodeURIComponent(item._slug)}" data-article-slug="${esc(item._slug)}">${isPt ? '→ Ler artigo completo' : '→ Read full article'}</a>
+          <button class="panel-btn btn-ghost" onclick="closePanel()">${isPt ? '✕ Fechar' : '✕ Close'}</button>
+        </div>
+        <div class="panel-feedback-mount" data-slug="${esc(item._slug)}" data-lang="${esc(locale)}"></div>
       </div>
     </div>
   `;
@@ -1380,6 +1385,10 @@ function makeCard(item, rowIdx, votesMap) {
         goArticle(readLink.dataset.articleSlug);
       });
     }
+    const panelFbMount = panel.querySelector('.panel-feedback-mount');
+    if (panelFbMount) {
+      initArticleFeedback(item._slug, getCurrentLocale(), item.time, panelFbMount);
+    }
     panel.classList.add('open');
     if (row) row.classList.add('is-paused');
     panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1387,6 +1396,10 @@ function makeCard(item, rowIdx, votesMap) {
   return card;
 }
 function closePanel() {
+  if (window.__bbnFbTimer) {
+    clearInterval(window.__bbnFbTimer);
+    window.__bbnFbTimer = null;
+  }
   document.querySelectorAll('.news-card').forEach(c => c.classList.remove('active'));
   document.querySelectorAll('.expanded-panel').forEach(p => { p.classList.remove('open'); p.innerHTML = ''; });
   document.querySelectorAll('.scroll-row').forEach(r => r.classList.remove('is-paused'));
