@@ -760,6 +760,8 @@ function generateArticlePage(post, template, lang) {
   html = html.replace(/\{\{JSON_LD_ARTICLE\}\}/g, () => jsonLdArticle);
   html = html.replace(/\{\{BREADCRUMB\}\}/g, () => breadcrumb);
   html = html.replace(/\{\{ARTICLE_TITLE\}\}/g, () => esc(post.title));
+  html = html.replace(/\{\{ARTICLE_SLUG\}\}/g, () => esc(post.slug));
+  html = html.replace(/\{\{LANG_CODE\}\}/g, () => esc(lang));
   const postParsedTags = post.parsedTags || parseTags(post.tags);
   const articleTagsHtml = formatTagPillsHtml(postParsedTags, lang);
 

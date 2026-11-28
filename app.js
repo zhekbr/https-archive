@@ -466,6 +466,7 @@ function renderArticle(post) {
 
   const tagsHtml = formatTagPillsHtml(post.parsedTags || post.tag || post.tags, locale);
 
+  const articleSlug = String(post._slug || post.slug || '').trim();
   container.innerHTML = `
     <div class="article-breadcrumb">
       <span class="breadcrumb-home" onclick="goHome()">BBN</span>
@@ -473,6 +474,7 @@ function renderArticle(post) {
       <span>${esc(post.title.slice(0, 45))}${post.title.length > 45 ? '…' : ''}</span>
     </div>
     <h1 class="article-title">${esc(post.title)}</h1>
+    <div id="article-feedback-mount" class="article-feedback-mount" data-slug="${esc(articleSlug)}" data-lang="${esc(locale)}"></div>
     <hr class="article-divider">
     <div class="article-body">${bodyHtml}</div>
     ${tagsHtml}
@@ -481,6 +483,190 @@ function renderArticle(post) {
       <button class="article-back-btn" onclick="goHome()">${locale === 'pt' ? '← Voltar às notícias' : '← Back to news'}</button>
     </div>
   `;
+  initArticleFeedback(articleSlug, locale);
+}
+
+// ── Per-Article Like / Dislike + Structured Feedback Widget (Supabase RPC) ──
+const BBN_DISLIKE_REASONS = {
+  en: [
+    { id: 'missing_data',        label: 'Missing numbers / sources' },
+    { id: 'unclear_context',     label: 'Unclear or shallow context' },
+    { id: 'misleading_headline', label: 'Headline didn\'t match text' },
+    { id: 'too_short',           label: 'Too short / wanted more depth' },
+    { id: 'outdated_info',       label: 'Outdated or repetitive news' }
+  ],
+  pt: [
+    { id: 'missing_data',        label: 'Faltaram dados / fontes' },
+    { id: 'unclear_context',     label: 'Contexto raso ou confuso' },
+    { id: 'misleading_headline', label: 'Título não bateu com o texto' },
+    { id: 'too_short',           label: 'Muito curto / faltou profundidade' },
+    { id: 'outdated_info',       label: 'Notícia antiga ou repetida' }
+  ]
+};
+
+async function callFeedbackRpc(fnName, payload) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+    method: 'POST',
+    headers: {
+      'apikey': SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`HTTP ${res.status}: ${errText.slice(0, 120)}`);
+  }
+  return res.json();
+}
+
+function initArticleFeedback(explicitSlug, explicitLang) {
+  const mount = document.getElementById('article-feedback-mount');
+  if (!mount) return;
+
+  const slug = String(explicitSlug || mount.getAttribute('data-slug') || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 160);
+  const lang = (explicitLang || mount.getAttribute('data-lang') || getCurrentLocale()) === 'pt' ? 'pt' : 'en';
+  if (!slug || slug.length < 2) return;
+
+  const isPt = lang === 'pt';
+  const reasons = BBN_DISLIKE_REASONS[lang];
+
+  mount.innerHTML = `
+    <div class="fb-bar" role="group" aria-label="${isPt ? 'Avaliação do artigo' : 'Article rating'}">
+      <span class="fb-prompt">${isPt ? 'Esta matéria foi útil?' : 'Was this article helpful?'}</span>
+      <div class="fb-actions">
+        <button type="button" class="fb-btn fb-btn-like" data-vote="like" aria-pressed="false">
+          <span class="fb-icon" aria-hidden="true">▲</span>
+          <span class="fb-label">${isPt ? 'Útil' : 'Like'}</span>
+          <span class="fb-count" id="fb-like-count">0</span>
+        </button>
+        <button type="button" class="fb-btn fb-btn-dislike" data-vote="dislike" aria-pressed="false">
+          <span class="fb-icon" aria-hidden="true">▼</span>
+          <span class="fb-label">${isPt ? 'Melhorar' : 'Dislike'}</span>
+          <span class="fb-count" id="fb-dislike-count">0</span>
+        </button>
+      </div>
+      <span class="fb-status" id="fb-status" aria-live="polite"></span>
+    </div>
+    <form class="fb-dislike-panel" id="fb-dislike-panel" hidden>
+      <div class="fb-panel-title">${isPt ? 'O que faltou ou pode melhorar nesta matéria?' : 'What was missing or could be improved?'}</div>
+      <div class="fb-reasons">
+        ${reasons.map(r => `
+          <label class="fb-reason-chip">
+            <input type="checkbox" name="fb_reason" value="${r.id}">
+            <span>${esc(r.label)}</span>
+          </label>
+        `).join('')}
+      </div>
+      <textarea
+        class="fb-textarea"
+        id="fb-comment"
+        rows="2"
+        maxlength="500"
+        placeholder="${isPt ? 'Conte para o BBN o que você sentiu falta (opcional)...' : 'Tell BBN what you expected or missed (optional)...'}"
+      ></textarea>
+      <div class="fb-panel-footer">
+        <button type="button" class="fb-cancel-btn" id="fb-cancel-btn">${isPt ? 'Cancelar' : 'Cancel'}</button>
+        <button type="submit" class="fb-submit-btn" id="fb-submit-btn">${isPt ? 'Enviar avaliação' : 'Send feedback'}</button>
+      </div>
+    </form>
+  `;
+
+  const likeBtn = mount.querySelector('.fb-btn-like');
+  const dislikeBtn = mount.querySelector('.fb-btn-dislike');
+  const likeCountEl = mount.querySelector('#fb-like-count');
+  const dislikeCountEl = mount.querySelector('#fb-dislike-count');
+  const statusEl = mount.querySelector('#fb-status');
+  const panel = mount.querySelector('#fb-dislike-panel');
+  const commentEl = mount.querySelector('#fb-comment');
+  const cancelBtn = mount.querySelector('#fb-cancel-btn');
+  const submitBtn = mount.querySelector('#fb-submit-btn');
+
+  let busy = false;
+
+  function applyState(data) {
+    if (!data || typeof data !== 'object') return;
+    likeCountEl.textContent = String(Number(data.likes) || 0);
+    dislikeCountEl.textContent = String(Number(data.dislikes) || 0);
+    const uv = data.user_vote || null;
+    likeBtn.classList.toggle('is-active', uv === 'like');
+    likeBtn.setAttribute('aria-pressed', uv === 'like' ? 'true' : 'false');
+    dislikeBtn.classList.toggle('is-active', uv === 'dislike');
+    dislikeBtn.setAttribute('aria-pressed', uv === 'dislike' ? 'true' : 'false');
+  }
+
+  // Hydrate live counts + caller's existing vote (1 per IP enforced in Supabase)
+  callFeedbackRpc('get_article_votes', { p_slug: slug, p_lang: lang })
+    .then(applyState)
+    .catch(err => console.warn('[BBN Feedback] Could not load votes:', err.message));
+
+  likeBtn.addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    panel.hidden = true;
+    statusEl.textContent = isPt ? 'Salvando...' : 'Saving...';
+    try {
+      const updated = await callFeedbackRpc('submit_article_vote', {
+        p_slug: slug,
+        p_lang: lang,
+        p_vote: 'like',
+        p_reasons: [],
+        p_comment: ''
+      });
+      applyState(updated);
+      statusEl.textContent = isPt ? 'Obrigado pelo feedback!' : 'Thanks for your feedback!';
+    } catch (err) {
+      statusEl.textContent = isPt ? 'Erro ao registrar voto.' : 'Could not save vote.';
+      console.warn('[BBN Feedback] Like failed:', err.message);
+    } finally {
+      busy = false;
+    }
+  });
+
+  dislikeBtn.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden && commentEl) {
+      statusEl.textContent = '';
+    }
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    panel.hidden = true;
+  });
+
+  panel.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    submitBtn.disabled = true;
+    statusEl.textContent = isPt ? 'Enviando...' : 'Sending...';
+    const selectedReasons = Array.from(panel.querySelectorAll('input[name="fb_reason"]:checked'))
+      .map(el => el.value);
+    const comment = (commentEl?.value || '').trim().slice(0, 500);
+
+    try {
+      const updated = await callFeedbackRpc('submit_article_vote', {
+        p_slug: slug,
+        p_lang: lang,
+        p_vote: 'dislike',
+        p_reasons: selectedReasons,
+        p_comment: comment
+      });
+      applyState(updated);
+      panel.hidden = true;
+      statusEl.textContent = isPt ? 'Feedback enviado. Obrigado por ajudar o BBN!' : 'Feedback sent. Thanks for helping BBN improve!';
+    } catch (err) {
+      statusEl.textContent = isPt ? 'Erro ao enviar. Tente novamente.' : 'Error sending feedback. Try again.';
+      console.warn('[BBN Feedback] Dislike failed:', err.message);
+    } finally {
+      busy = false;
+      submitBtn.disabled = false;
+    }
+  });
 }
 
 function renderArticleNotFound(slug) {
@@ -1663,6 +1849,11 @@ async function init() {
 
   const isArticleUrl = window.location.pathname.includes('/news/');
   const isTagArchive = Boolean(document.getElementById('page-tag-archive'));
+
+  // Immediately hydrate per-article Like/Dislike widget on pre-rendered static article pages
+  if (isPreRendered && isArticleUrl) {
+    initArticleFeedback();
+  }
 
   // Instant 0ms render from sessionStorage cache when returning/reloading within 2 min
   let renderedFromCache = false;

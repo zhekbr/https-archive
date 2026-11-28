@@ -1844,3 +1844,199 @@ footer {
     padding: 1.2rem 1.25rem;
   }
 }
+
+/* ══════════════════════════════════════════════
+   PER-ARTICLE FEEDBACK (LIKE / DISLIKE + FORM)
+   ══════════════════════════════════════════════ */
+.article-feedback-mount {
+  margin: 0.9rem 0 1.2rem;
+}
+
+.fb-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.9rem;
+}
+
+.fb-prompt {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #666;
+}
+
+.fb-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.85rem;
+  border: 1.5px solid #d4d4d4;
+  border-radius: 999px;
+  background: #fff;
+  color: #111;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.12s;
+}
+
+.fb-btn:hover {
+  border-color: var(--orange);
+  background: #fff8f0;
+}
+
+.fb-btn:active {
+  transform: scale(0.97);
+}
+
+.fb-btn-like.is-active {
+  border-color: var(--orange);
+  background: var(--orange);
+  color: #fff;
+}
+
+.fb-btn-dislike.is-active {
+  border-color: #111;
+  background: #111;
+  color: #fff;
+}
+
+.fb-count {
+  display: inline-block;
+  min-width: 1.1rem;
+  text-align: center;
+  opacity: 0.85;
+}
+
+.fb-status {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.72rem;
+  color: #b86200;
+}
+
+.fb-dislike-panel {
+  margin-top: 0.85rem;
+  padding: 1rem 1.1rem;
+  background: #f7f7f7;
+  border: 1.5px solid #e2e2e2;
+  border-left: 4px solid var(--orange);
+  border-radius: 4px;
+}
+
+.fb-dislike-panel[hidden] {
+  display: none;
+}
+
+.fb-panel-title {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #111;
+  margin-bottom: 0.7rem;
+}
+
+.fb-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.75rem;
+}
+
+.fb-reason-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.36rem 0.7rem;
+  background: #fff;
+  border: 1px solid #cfcfcf;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  color: #222;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.fb-reason-chip:has(input:checked) {
+  border-color: var(--orange);
+  background: #fff3e4;
+  color: #111;
+  font-weight: 600;
+}
+
+.fb-reason-chip input {
+  accent-color: var(--orange);
+  margin: 0;
+}
+
+.fb-textarea {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+  color: #111;
+  font-family: 'Sora', sans-serif;
+  font-size: 0.82rem;
+  resize: vertical;
+  margin-bottom: 0.7rem;
+}
+
+.fb-textarea:focus {
+  outline: none;
+  border-color: var(--orange);
+}
+
+.fb-panel-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.fb-cancel-btn,
+.fb-submit-btn {
+  padding: 0.45rem 0.95rem;
+  border-radius: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fb-cancel-btn {
+  background: transparent;
+  border: 1px solid #bbb;
+  color: #444;
+}
+
+.fb-submit-btn {
+  background: var(--orange);
+  border: 1px solid var(--orange);
+  color: #fff;
+}
+
+.fb-submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .fb-bar {
+    gap: 0.5rem;
+  }
+  .fb-prompt {
+    width: 100%;
+  }
+  .fb-reason-chip {
+    font-size: 0.72rem;
+  }
+}
