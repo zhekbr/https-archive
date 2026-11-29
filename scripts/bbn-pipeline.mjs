@@ -184,7 +184,7 @@ async function saveLlmCooldowns() {
   }
 }
 
-// ── 31 RSS Feeds (Geopolitics, Macro, Crypto, AI & Brazil 2026) ──────
+// ── 33 RSS Feeds (Geopolitics, Macro, Crypto, AI, Corruption & Brazil 2026) ──────
 const RSS_FEEDS = [
   { name: 'CNBC', url: 'https://www.cnbc.com/id/100727362/device/rss/rss.html' },
   { name: 'SCMP', url: 'https://www.scmp.com/rss/91/feed' },
@@ -217,6 +217,8 @@ const RSS_FEEDS = [
   { name: 'Radar Geopolitics & Tariffs', url: 'https://news.google.com/rss/search?q=when:24h+("US+tariffs"+OR+"Treasury"+OR+"Federal+Reserve"+OR+"Iran+Israel"+OR+"Red+Sea"+OR+"Houthi"+OR+"Taiwan+Strait"+OR+"Black+Sea")&hl=en-US&gl=US&ceid=US:en' },
   { name: 'Radar Crypto & Regulation', url: 'https://news.google.com/rss/search?q=when:24h+("Bitcoin+ETF"+OR+"stablecoin"+OR+"GENIUS+Act"+OR+"CFTC+crypto"+OR+"Strategic+Bitcoin+Reserve"+OR+"OCC+stablecoin")&hl=en-US&gl=US&ceid=US:en' },
   { name: 'Radar AI Regulation & Capex', url: 'https://news.google.com/rss/search?q=when:24h+("AI+regulation"+OR+"regula%C3%A7%C3%A3o+de+IA"+OR+"PL+2.338"+OR+"AI+infrastructure"+OR+"Nvidia+tariffs")&hl=en-US&gl=US&ceid=US:en' },
+  { name: 'Radar Corrupção & PF Brasil', url: 'https://news.google.com/rss/search?q=when:24h+(corrup%C3%A7%C3%A3o+OR+"Pol%C3%ADcia+Federal"+OR+"lavagem+de+dinheiro"+OR+fraude+OR+TCU+OR+PGR+OR+emendas+OR+desvio)&hl=pt-BR&gl=BR&ceid=BR:pt-419' },
+  { name: 'Radar Global Corruption & Financial Crime', url: 'https://news.google.com/rss/search?q=when:24h+(corruption+OR+bribery+OR+"money+laundering"+OR+embezzlement+OR+"DOJ+fraud"+OR+"crypto+fraud")&hl=en-US&gl=US&ceid=US:en' },
 ];
 
 const TIER1_DOMAINS = [
@@ -242,6 +244,9 @@ const PRIMARY_KEYWORDS = [
   'bitcoin', 'btc', 'crypto', 'cripto', 'criptomoeda', 'criptomoedas', 'blockchain', 'stablecoin', 'stablecoins',
   // AI Regulation & Infrastructure
   'artificial intelligence', 'inteligência artificial', 'pl 2338', 'pl 2.338', 'anpd', 'openai', 'nvidia',
+  // Corruption & Financial Crime (Brazil & Global)
+  'corrupção', 'corruption', 'lavagem de dinheiro', 'money laundering', 'fraude', 'fraud',
+  'polícia federal', 'tcu', 'cgu', 'pgr', 'propina', 'bribery', 'embezzlement', 'doj',
 ];
 
 const SECONDARY_KEYWORDS = [
@@ -252,15 +257,18 @@ const SECONDARY_KEYWORDS = [
   'selic', 'fiscal', 'superávit', 'câmbio', 'dólar', 'dollar', 'dxy', 'yield', 'bond',
   'inflation', 'inflação', 'pib', 'gdp', 'trade', 'embargo', 'supply chain', 'tensão', 'diplomacia',
   'acordo', 'juros', 'taxa', 'rate hike', 'mercado', 'semiconductor', 'direitos autorais', 'governança de ia', 'mec',
+  'desvio', 'emendas', 'suborno', 'indictment', 'indiciamento', 'operação', 'escândalo', 'scandal', 'aml', 'esquema', 'propina', 'licitacao', 'licitação',
 ];
 
 const VIP_KEYWORDS = [
   'bitcoin', 'btc', 'crypto', 'cripto', 'criptomoeda', 'criptomoedas',
   'stablecoin', 'stablecoins', 'trabuco', 'genius act', 'strategic bitcoin reserve', 'pl 2338', 'pl 2.338',
+  'corrupção', 'corruption', 'lavagem de dinheiro', 'money laundering',
 ];
 const HIGH_IMPACT_KEYWORDS = [
   'war', 'guerra', 'ataque', 'strike', 'missile', 'drone', 'sanction', 'sanção',
   'tariff', 'tariffs', 'tarifa', 'tarifas', 'crash', 'collapse', 'colapso', 'hack', 'rate hike', 'outflow',
+  'corrupção', 'corruption', 'fraude', 'fraud', 'propina', 'bribery', 'indictment', 'desvio',
 ];
 
 const DEDUPE_STOP_WORDS = new Set([
@@ -872,6 +880,7 @@ CURRENT LATE-2026 PRIORITY RADAR (treat concrete breaking developments in these 
 - Global Finance: Federal Reserve rate path (December hike expectations), U.S. Treasury Secretary & bond yields, ~11.8-11.9% average U.S. tariff inflation risks, oil-shock monetary tightening (e.g., India RBI rate moves), emerging-market capital outflows.
 - Crypto: Bitcoin spot ETF flows, stablecoin supply/exchange liquidity, U.S. Strategic Bitcoin Reserve House bill, CFTC leveraged retail rules, OCC GENIUS Act stablecoin rules (Jan 2027), exchange cyberattacks & Brazil Central Bank crypto rules (e.g., Mercado Bitcoin).
 - AI Regulation & Capex: Brazil PL 2.338/2023 (Chamber vote, copyright/voice/image), ANPD coordination, MEC AI guidelines, federal AI governance, global AI capex vs. ROI scrutiny.
+- Corruption & Financial Crime (Brazil & Global): Major anti-corruption operations (Polícia Federal, TCU, CGU, PGR, STF), public-funds embezzlement/budget amendments (emendas), large-scale banking/pension/crypto fraud, money laundering (AML), DOJ/SEC bribery & sanctions-evasion indictments (score 8+ only for major systemic/high-value/high-office cases, not minor local police blotters).
 
 ALREADY PUBLISHED HEADLINES (last 48h — DO NOT duplicate any of these events):
 ${recentList}
