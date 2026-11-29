@@ -184,7 +184,7 @@ async function saveLlmCooldowns() {
   }
 }
 
-// ── 27 RSS Feeds (Geopolitics, Macro, Crypto & Brazil) ──────
+// ── 31 RSS Feeds (Geopolitics, Macro, Crypto, AI & Brazil 2026) ──────
 const RSS_FEEDS = [
   { name: 'CNBC', url: 'https://www.cnbc.com/id/100727362/device/rss/rss.html' },
   { name: 'SCMP', url: 'https://www.scmp.com/rss/91/feed' },
@@ -213,6 +213,10 @@ const RSS_FEEDS = [
   { name: 'Blockworks', url: 'https://blockworks.co/feed' },
   { name: 'InfoMoney', url: 'https://www.infomoney.com.br/feed/' },
   { name: 'Portal do Bitcoin', url: 'https://portaldobitcoin.uol.com.br/feed/' },
+  { name: 'Radar Brasil (Lula 4 / Trabuco / Tarifas / IA)', url: 'https://news.google.com/rss/search?q=when:24h+(Trabuco+OR+"Lula"+OR+Selic+OR+Copom+OR+tarifas+EUA+Brasil+OR+"PL+2338"+OR+ANPD+OR+"Mercado+Bitcoin")&hl=pt-BR&gl=BR&ceid=BR:pt-419' },
+  { name: 'Radar Geopolitics & Tariffs', url: 'https://news.google.com/rss/search?q=when:24h+("US+tariffs"+OR+"Treasury"+OR+"Federal+Reserve"+OR+"Iran+Israel"+OR+"Red+Sea"+OR+"Houthi"+OR+"Taiwan+Strait"+OR+"Black+Sea")&hl=en-US&gl=US&ceid=US:en' },
+  { name: 'Radar Crypto & Regulation', url: 'https://news.google.com/rss/search?q=when:24h+("Bitcoin+ETF"+OR+"stablecoin"+OR+"GENIUS+Act"+OR+"CFTC+crypto"+OR+"Strategic+Bitcoin+Reserve"+OR+"OCC+stablecoin")&hl=en-US&gl=US&ceid=US:en' },
+  { name: 'Radar AI Regulation & Capex', url: 'https://news.google.com/rss/search?q=when:24h+("AI+regulation"+OR+"regula%C3%A7%C3%A3o+de+IA"+OR+"PL+2.338"+OR+"AI+infrastructure"+OR+"Nvidia+tariffs")&hl=en-US&gl=US&ceid=US:en' },
 ];
 
 const TIER1_DOMAINS = [
@@ -220,24 +224,44 @@ const TIER1_DOMAINS = [
   'apnews.com', 'aljazeera.com', 'theguardian.com',
   'ft.com', 'zerohedge.com', 'al-monitor.com', 'cnbc.com',
   'marketwatch.com', 'theblock.co', 'dlnews.com', 'blockworks.co',
+  'infomoney.com.br', 'cnnbrasil.com.br', 'oglobo.globo.com', 'estadao.com.br',
 ];
 
 const PRIMARY_KEYWORDS = [
+  // Geopolitics & Trade Wars (Late 2026)
   'world', 'geopolitics', 'global', 'conflict', 'war', 'guerra', 'conflito', 'mundo',
-  'bitcoin', 'btc', 'crypto', 'criptomoeda', 'criptomoedas', 'blockchain',
-  'brasil', 'brazil', 'brasília', 'lula', 'stf', 'banco central', 'haddad',
-  'china', 'india', 'asia', 'us', 'eua', 'russia', 'putin', 'biden', 'trump',
+  'tariff', 'tariffs', 'tarifa', 'tarifas', 'trade war', 'guerra comercial', 'reciprocidade',
+  'iran', 'irã', 'israel', 'ukraine', 'ucrânia', 'russia', 'putin', 'trump',
+  'red sea', 'mar vermelho', 'houthi', 'houthis', 'hormuz', 'black sea', 'mar negro',
+  'taiwan', 'sudan', 'sudão', 'sahel', 'nato', 'otan', 'china', 'india', 'índia', 'us', 'eua',
+  // Brazil (Lula 4 & Trabuco)
+  'brasil', 'brazil', 'brasília', 'lula', 'trabuco', 'fazenda', 'stf', 'banco central', 'copom', 'ibovespa', 'planalto',
+  // Global Finance & Treasury
+  'treasury', 'tesouro americano', 'bessent', 'federal reserve', 'fed', 'oil', 'petróleo', 'brent',
+  // Crypto & Stablecoins
+  'bitcoin', 'btc', 'crypto', 'cripto', 'criptomoeda', 'criptomoedas', 'blockchain', 'stablecoin', 'stablecoins',
+  // AI Regulation & Infrastructure
+  'artificial intelligence', 'inteligência artificial', 'pl 2338', 'pl 2.338', 'anpd', 'openai', 'nvidia',
 ];
 
 const SECONDARY_KEYWORDS = [
-  'military', 'strike', 'missile', 'treaty', 'sanction', 'election', 'ataque', 'sanção',
-  'eleição', 'etf', 'halving', 'regulation', 'mining', 'sec', 'binance', 'fed', 'selic',
-  'inflation', 'inflação', 'pib', 'gdp', 'trade', 'embargo', 'tensão', 'diplomacia',
-  'acordo', 'juros', 'taxa', 'mercado',
+  'military', 'strike', 'missile', 'patriot', 'drone', 'drones', 'treaty', 'sanction', 'sanções', 'election', 'ataque', 'sanção',
+  'eleição', 'etf', 'outflow', 'inflow', 'liquidation', 'halving', 'regulation', 'regulação', 'mining',
+  'sec', 'cftc', 'occ', 'genius act', 'strategic bitcoin reserve', 'reserva estratégica', 'binance', 'mercado bitcoin',
+  'hack', 'cyberattack', 'ataque cibernético', 'usdt', 'usdc', 'glassnode', '21shares', 'sosovalue',
+  'selic', 'fiscal', 'superávit', 'câmbio', 'dólar', 'dollar', 'dxy', 'yield', 'bond',
+  'inflation', 'inflação', 'pib', 'gdp', 'trade', 'embargo', 'supply chain', 'tensão', 'diplomacia',
+  'acordo', 'juros', 'taxa', 'rate hike', 'mercado', 'semiconductor', 'direitos autorais', 'governança de ia', 'mec',
 ];
 
-const VIP_KEYWORDS = ['bitcoin', 'btc', 'crypto', 'criptomoeda', 'criptomoedas'];
-const HIGH_IMPACT_KEYWORDS = ['war', 'guerra', 'ataque', 'strike', 'sanction', 'sanção', 'crash', 'collapse', 'colapso'];
+const VIP_KEYWORDS = [
+  'bitcoin', 'btc', 'crypto', 'cripto', 'criptomoeda', 'criptomoedas',
+  'stablecoin', 'stablecoins', 'trabuco', 'genius act', 'strategic bitcoin reserve', 'pl 2338', 'pl 2.338',
+];
+const HIGH_IMPACT_KEYWORDS = [
+  'war', 'guerra', 'ataque', 'strike', 'missile', 'drone', 'sanction', 'sanção',
+  'tariff', 'tariffs', 'tarifa', 'tarifas', 'crash', 'collapse', 'colapso', 'hack', 'rate hike', 'outflow',
+];
 
 const DEDUPE_STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after', 'amid',
@@ -840,7 +864,14 @@ function buildAnalyzerPrompt(item, recentHeadlines = []) {
     ? recentHeadlines.slice(0, 30).map((h, i) => `${i + 1}. ${h}`).join('\n')
     : '(none)';
 
-  return `You are a Senior Breaking News Editor specializing in Global Geopolitics and Bitcoin Markets.
+  return `You are a Senior Breaking News Editor specializing in Global Geopolitics, Macro Finance, Brazil Economy, AI Regulation, and Bitcoin Markets.
+
+CURRENT LATE-2026 PRIORITY RADAR (treat concrete breaking developments in these areas as high-signal market movers):
+- Geopolitics & Trade Wars: U.S. tariff offensive (China, Japan, EU, and Brazil targets like aircraft/sugar + Planalto reciprocity); Russia-Ukraine drone strikes & Black Sea/Mediterranean maritime risks; Israel-Iran escalation & Patriot missile supply pressure; Red Sea/Houthi attacks, Taiwan Strait, Sudan, Sahel, oil/maritime supply chains.
+- Brazil (Lula 4): Finance Minister Luiz Carlos Trabuco ("efeito Trabuco"), fiscal anchor / primary surplus / Congress votes, Selic & Copom decisions, BRL/USD exchange rate, internal PT political friction.
+- Global Finance: Federal Reserve rate path (December hike expectations), U.S. Treasury Secretary & bond yields, ~11.8-11.9% average U.S. tariff inflation risks, oil-shock monetary tightening (e.g., India RBI rate moves), emerging-market capital outflows.
+- Crypto: Bitcoin spot ETF flows, stablecoin supply/exchange liquidity, U.S. Strategic Bitcoin Reserve House bill, CFTC leveraged retail rules, OCC GENIUS Act stablecoin rules (Jan 2027), exchange cyberattacks & Brazil Central Bank crypto rules (e.g., Mercado Bitcoin).
+- AI Regulation & Capex: Brazil PL 2.338/2023 (Chamber vote, copyright/voice/image), ANPD coordination, MEC AI guidelines, federal AI governance, global AI capex vs. ROI scrutiny.
 
 ALREADY PUBLISHED HEADLINES (last 48h — DO NOT duplicate any of these events):
 ${recentList}
