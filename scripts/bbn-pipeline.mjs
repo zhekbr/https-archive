@@ -768,7 +768,7 @@ async function fetchFullArticleText(url, fallbackSnippet) {
           return fallbackSnippet;
         }
 
-        return text.length > 200 ? text.slice(0, 8000) : fallbackSnippet;
+        return text.length > 200 ? text.slice(0, 12000) : fallbackSnippet;
       } catch (err) {
         console.warn(`[Jina] Key #${keyIdx + 1} failed for ${url}: ${err.message}`);
       }
@@ -889,25 +889,36 @@ RULES:
 function buildEditorialPrompt(item, fullText, lang) {
   const isPt = lang === 'pt';
   const langName = isPt ? 'PORTUGUESE (PT-BR, natural Brazilian financial journalism)' : 'ENGLISH-US (natural financial wire journalism)';
+  const todayIso = new Date().toISOString().split('T')[0];
 
   return `You are the Senior Editor-in-Chief of BBN (Bitcoin Brasil News).
-Write a comprehensive, in-depth, completely original financial-wire article strictly grounded in the RAW NEWS DATA below.
-Do NOT invent facts, statistics, or quotes. Do NOT include any raw URLs or "Source:" lines in the text.
-Use **bold** markdown inside paragraphs (never inside headline) to highlight key numbers, institutions, or crypto/macro terms.
-LANGUAGE: ALL fields MUST be written strictly in ${langName}.
+Write a comprehensive, in-depth, **100% original analytical news brief** based strictly on the verified facts and numbers in the RAW NEWS DATA below.
+TODAY'S DATE: ${todayIso}.
+
+CRITICAL EDITORIAL, FACT-CHECKING & ANTI-PLAGIARISM RULES (VIOLATION = FAILURE):
+1. ZERO TRANSLATION / ZERO MIRRORING: NEVER translate or paraphrase the source paragraph-by-paragraph or follow the source's paragraph order. Re-architect the entire story from scratch around BBN's own thesis-first structure: open with the sharpest analytical finding or highest-signal data point (e.g., stablecoin contraction, ETF flow reversal, liquidity mechanics, or market-cap vs. real-outflow distinction), NOT the source's opening sentence.
+2. HEADLINE MUST NEVER CONTRADICT THE SOURCE: Your headline MUST accurately reflect the source's actual evidence and caveats. If the source states data does NOT confirm a narrative (e.g., no proof of direct rotation into AI), the headline must reflect that nuance (e.g., "Broad Risk-Off, Not Simple Rotation to AI") — NEVER assert as fact what the source denies.
+3. ZERO EXTRAPOLATION / ZERO HALLUCINATION: Do NOT invent facts, statistics, directional policy claims, or quotes. Example: if the source says "interest rate outlook", NEVER rewrite it as "rate cut expectations". Stick strictly to what the source proves.
+4. ACCURATE DATES & VERB TENSE: Compare every date in the source against TODAY'S DATE (${todayIso}). If a price, flow, or event happened days ago (e.g., Nov 21), explicitly cite that date and use past tense — NEVER use misleading present-tense verbs like "plummets" for a week-old price.
+5. CREDIT PRIMARY DATA SOURCES & CAPTURE ALL HIGH-VALUE METRICS: Explicitly attribute primary data providers named in the source (e.g., Glassnode, SoSoValue, LSEG Lipper, 21Shares, UBS, Reuters, Fed, Treasury) across "data_figures" and prose. Never omit major on-chain, ETF, stablecoin, or leverage metrics from the second half of the source.
+6. QUOTES MUST BE NAMED INTERVIEWEES ONLY: In "quote_text", ONLY quote a short direct statement from a **named interviewee, executive, analyst, or official** present in the source, ALWAYS including their **full name and role/organization** (e.g., '"..." — Ricardo Dantas, CEO of Foxbit'). NEVER copy the reporter's own narration as a quote and NEVER leave a quote anonymous. If no named interviewee quote exists, return '${isPt ? 'Não se aplica.' : 'Not applicable.'}'.
+7. NO RAW URLs OR "Source:" LINES: Do not include raw URLs or "Source:"/"Fonte:" boilerplate. Use **bold** markdown inside paragraphs (never inside headline) to highlight key numbers, primary data providers, and macro/crypto terms.
+8. CLOSE WITH "WHAT TO WATCH" & NEVER FORCE BITCOIN: In "insight", write sharp, original editorial analysis strictly about the ACTUAL topic of the story (helping the reader grasp why it matters, second-order consequences, strategic winners/losers, and real-world risks). ONLY discuss Bitcoin, crypto, or stablecoins when the story is genuinely about crypto, monetary liquidity, sanctions/capital controls, or broad financial risk assets — NEVER write forced robotic bridges like "Although this news does not directly mention Bitcoin..." / "Embora a notícia em si não mencione diretamente o Bitcoin...". Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts directly relevant to the story.
+
+LANGUAGE: ALL fields (except "image_headline", "wikimedia_query", "pexels_query") MUST be written strictly in ${langName}.
 
 Return ONLY a flat JSON object with these exact keys:
 {
-  "headline": "High-impact clickable title without markdown asterisks",
-  "image_headline": "STRICTLY 4 to 7 English words, ultra-direct high-contrast cover headline showing the concrete shock/number/consequence (NEVER truncated, NO trailing ellipsis, NO period, NO vague phrasing). MANDATORY: include the key number, percentage, price, or count from the story whenever one exists! Examples: Token/Market='WLFI CRASHES 50% TO $0.016' or 'BITCOIN SLIDES UNDER $59K'; Defense/Geopolitics='6 DRONES HIT US BASE IN IRAN ESCALATION' or 'DRONE SWARM STRIKES US BASE'; Macro='YEN FUNDING SQUEEZE HITS BITCOIN'; Regulation='UK RULES BLOCK RETAIL DEFI ACCESS'",
-  "hook": "One sharp, authoritative lead sentence summarizing the core shock",
-  "summary": "2 to 3 sentence executive summary",
-  "article_lead": "2 to 3 rich, detailed introductory paragraphs covering what happened, who is involved, and why it matters immediately (separate paragraphs with \\n\\n; do not repeat the headline)",
-  "data_figures": "Detailed breakdown of concrete numbers, dollar amounts, percentages, dates, and metrics explicitly stated in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
-  "scenario": "2 to 3 thorough paragraphs explaining the geopolitical, macroeconomic, or regulatory background and historical context leading up to this event (separate paragraphs with \\n\\n)",
-  "quote_text": "Direct quote from a named official, analyst, or institution present in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
-  "insight": "2 to 3 deep analytical paragraphs explaining how this development impacts Bitcoin, crypto liquidity, institutional flows, and global markets (separate paragraphs with \\n\\n)",
-  "market_reaction": "Detailed description of immediate price, bond, oil, FX, or crypto market reaction mentioned in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
+  "headline": "Accurate, high-impact title matching the source's actual conclusion (no markdown asterisks, never contradicts the body)",
+  "image_headline": "STRICTLY 4 to 7 English words, ultra-direct high-contrast cover headline showing the concrete shock/number/consequence (NEVER truncated, NO trailing ellipsis, NO period, NO vague phrasing, NEVER contradicts source). MANDATORY: include the key number, percentage, price, or count from the story whenever one exists! Examples: Token/Market='WLFI CRASHES 50% TO $0.016' or 'BITCOIN NEAR $55K ON ETF OUTFLOWS'; Defense/Geopolitics='6 DRONES HIT US BASE IN IRAN ESCALATION'; Macro='STABLECOINS DROP $14.2B IN RISK-OFF'; Regulation='UK RULES BLOCK RETAIL DEFI ACCESS'",
+  "hook": "One sharp, authoritative lead sentence opening with the core analytical finding/thesis",
+  "summary": "2 to 3 sentence executive summary capturing the core thesis, key primary metrics, and nuance",
+  "article_lead": "2 to 3 original introductory paragraphs opening with the core finding/thesis (NOT mirroring the source's first paragraphs), naming the primary data providers and exact dates (separate paragraphs with \\n\\n; do not repeat the headline)",
+  "data_figures": "ONLY substantive quantitative facts explicitly stated in the source: dollar/currency figures, percentages, asset prices, ETF/stablecoin flows, macro/rate metrics, defense/budget/scale counts, and their primary data sources (e.g., Glassnode, SoSoValue, LSEG Lipper, 21Shares). STRICTLY FORBIDDEN: article publication timestamps ('Published: 8:00...'), photo dates ('Photo date:...'), social-post timestamps, or trivial filler dates. If the source contains NO substantive quantitative metrics, return strictly '${isPt ? 'Não se aplica.' : 'Not applicable.'}'.",
+  "scenario": "2 to 3 thorough original paragraphs explaining the macro, liquidity, geopolitical, or regulatory context using your own structure and synthesis (separate paragraphs with \\n\\n)",
+  "quote_text": "Short direct quote from a NAMED interviewee/analyst/official in the source, ALWAYS formatted with full name + role/org (e.g. '\"...\" — Name, Title at Org'). NEVER use reporter narration or anonymous quotes. Return '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none.",
+  "insight": "2 to 3 deep original editorial paragraphs helping the reader understand the real implications, strategic stakes, and second-order effects of THIS specific story in BBN's own voice (ONLY mention Bitcoin/crypto if genuinely connected to the topic — NEVER force a Bitcoin angle on unrelated biotech/politics/defense stories). Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts (separate paragraphs with \\n\\n)",
+  "market_reaction": "Accurate description of price, ETF, stablecoin, bond, oil, or FX reaction with exact dates and primary sources mentioned in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
   "tag": "#Hashtag1 #Hashtag2 #Hashtag3 #Hashtag4",
   "wikimedia_query": "2 to 4 English words naming the EXACT landmark, military hardware/aircraft/drone/warship, central bank, exchange, or city in the story (e.g. 'MQ-9 Reaper drone', 'Pentagon Washington', 'Federal Reserve Washington', 'Strait of Hormuz tanker'). IMPORTANT: Do NOT default to 'Donald Trump' for crypto tokens, DeFi, tariffs, or market news — use financial/crypto/capitol/institution subjects instead; only query a politician's name if the story is strictly a live speech or diplomatic summit. NEVER use generic words like 'base', 'construction', or 'people'",
   "pexels_query": "2 to 4 English words for a dramatic, high-contrast editorial scene matching the exact subject and tone of the story (e.g. 'crypto trading chart red dark', 'military jet radar night', 'oil tanker ocean', 'stock exchange floor') — NEVER small-scale, casual, family, or generic office scenes"
@@ -915,6 +926,7 @@ Return ONLY a flat JSON object with these exact keys:
 
 RAW NEWS DATA:
 Title: ${item.title}
+Published: ${item.pubDate || 'unknown'}
 Content: ${fullText}`;
 }
 
