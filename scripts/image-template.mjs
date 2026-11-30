@@ -4,7 +4,7 @@
 // Safe-zone aligned so Instagram 4:5 grid NEVER crops the headline!
 // ============================================================
 
-export function buildImageHtml({ title, subline, img_url, width = 1080, height = 1080 }) {
+export function buildImageHtml({ title, subline, img_url, width = 1080, height = 1080, focalX = 50, focalY = 30 }) {
   const esc = (s) =>
     String(s ?? '')
       .replace(/&/g, '&amp;')
@@ -16,6 +16,9 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
   const safeImgUrl = /^https?:\/\//i.test(String(img_url || '').trim())
     ? String(img_url).trim()
     : '';
+
+  const safeFocalX = Math.max(0, Math.min(100, Number.isFinite(Number(focalX)) ? Math.round(Number(focalX)) : 50));
+  const safeFocalY = Math.max(0, Math.min(100, Number.isFinite(Number(focalY)) ? Math.round(Number(focalY)) : 30));
 
   const isVertical = height > width;
   // In 1080x1920 vertical Reels:
@@ -73,7 +76,7 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
       width: 100%;
       height: 100%;
       object-fit: cover;
-      object-position: center;
+      object-position: ${safeFocalX}% ${safeFocalY}%;
       filter: contrast(1.08) brightness(1.04) saturate(1.06);
       display: block;
     }

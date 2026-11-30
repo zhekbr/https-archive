@@ -1246,7 +1246,7 @@ async function main() {
         let reelVideoUrl = '';
         if (imageRenderer) {
           try {
-            const bgUrl = await findBestBackgroundImage({
+            const bgPick = await findBestBackgroundImage({
               headline: cleanEnHeadline,
               summary: enEd.summary || enEd.hook || '',
               wikimediaQuery: enEd.wikimedia_query,
@@ -1257,6 +1257,9 @@ async function main() {
               supabaseUrl: SUPABASE_URL,
               serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
             });
+            const bgUrl = typeof bgPick === 'string' ? bgPick : (bgPick?.url || '');
+            const focalX = typeof bgPick === 'object' ? (bgPick?.focalX ?? 50) : 50;
+            const focalY = typeof bgPick === 'object' ? (bgPick?.focalY ?? 30) : 30;
             const cardTitle = String(enEd.image_headline || cleanEnHeadline)
               .replace(/\*\*/g, '')
               .replace(/\.+$/, '')
@@ -1269,6 +1272,8 @@ async function main() {
               imgUrl: bgUrl,
               width: 1080,
               height: 1080,
+              focalX,
+              focalY,
             });
             imgPostUrl = await uploadImageToSupabase({
               buffer,
@@ -1288,6 +1293,8 @@ async function main() {
                   imgUrl: bgUrl,
                   width: 1080,
                   height: 1920,
+                  focalX,
+                  focalY,
                 });
                 const { buffer: mp4Buf, filename: mp4Name } = await renderPngToReelMp4({
                   pngBuffer: vertPng,

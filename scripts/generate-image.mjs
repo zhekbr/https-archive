@@ -299,14 +299,24 @@ async function judgeImageWithVisionAI({ imageUrl, headline, summary, groqKeys = 
 NEWS HEADLINE: ${headline}
 NEWS SUMMARY: ${String(summary || '').slice(0, 260)}
 
-Score the image from 1 to 10:
+Score the image from 1 to 10 AND locate the exact focal point of the main subject (eyes/face if a person, or center of the primary object/building/aircraft/ship) so a vertical 9:16 crop NEVER cuts a person's face in half:
 - 9-10: Sharp, dramatic, well-lit editorial photo with ONE clear focal point directly matching THIS exact story (recognizable military/defense scene for attacks/drones, clean financial/crypto/chart/exchange visual for token crashes, government/central bank building for policy, energy/port for oil). Zero text, zero watermarks.
 - 7-8: Clean, sharp, professional photo with a clear subject strictly matching the topic, mood, and scale. Good lighting/contrast on mobile.
 - 4-6: Generic, low-contrast, too dark/washed-out, mismatched scale, or weak focal point.
 - 1-3 (AUTOMATIC REJECT): ANY photo that contradicts or mismatches the headline's tone or subject! Specifically REJECT: children, kids, families, cosplay/costumes, festivals, smiling civilians or airshow/open-house crowds on military/war/attack news; computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks, random birds/animals, vintage black-and-white photos, overly dark/muddy frames, blurry shots, or unrelated rooms/churches.
 
+FOCAL POINT COORDINATES (0 to 100 percent of original image):
+- focal_x: horizontal % where the main subject's face/eyes (or core object) sits (0 = far left edge, 50 = center, 100 = far right edge). Example: if a leader stands on the right third of a wide photo, set focal_x around 75-85.
+- focal_y: vertical % where the face/eyes (or main subject) sits (0 = top edge, 50 = middle, 100 = bottom edge). For portraits, usually 20-35 so the head is never cropped.
+
 Return ONLY a valid JSON object:
-{"score": 7, "has_watermark": false, "reason": "max 12 words explaining why"}`;
+{"score": 7, "has_watermark": false, "focal_x": 50, "focal_y": 30, "reason": "max 12 words explaining why"}`;
+
+  const parseFocal = (val, fallback) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(5, Math.min(95, Math.round(n)));
+  };
 
   const messages = [
     {
@@ -332,7 +342,7 @@ Return ONLY a valid JSON object:
         body: JSON.stringify({
           model: VISION_GROQ_MODEL,
           temperature: 0.1,
-          max_tokens: 150,
+          max_tokens: 180,
           response_format: { type: 'json_object' },
           messages,
         }),
@@ -345,6 +355,8 @@ Return ONLY a valid JSON object:
       return {
         score,
         hasWatermark: Boolean(parsed?.has_watermark),
+        focalX: parseFocal(parsed?.focal_x, 50),
+        focalY: parseFocal(parsed?.focal_y, 30),
         reason: String(parsed?.reason || '').slice(0, 120),
         judge: `Groq(${VISION_GROQ_MODEL})`,
       };
@@ -353,7 +365,7 @@ Return ONLY a valid JSON object:
     }
   }
 
-  // 2. Fallback to OpenRouter Vision (:free)
+  // 2. Fallback to OpenRouter Vision (:free -> gemini-2.5-flash-lite)
   if (openRouterKeys.length > 0) {
     for (const model of VISION_OPENROUTER_MODELS) {
       const apiKey = openRouterKeys[0];
@@ -370,7 +382,7 @@ Return ONLY a valid JSON object:
           body: JSON.stringify({
             model,
             temperature: 0.1,
-            max_tokens: 150,
+            max_tokens: 180,
             messages,
           }),
         });
@@ -381,6 +393,8 @@ Return ONLY a valid JSON object:
         return {
           score,
           hasWatermark: Boolean(parsed?.has_watermark),
+          focalX: parseFocal(parsed?.focal_x, 50),
+          focalY: parseFocal(parsed?.focal_y, 30),
           reason: String(parsed?.reason || '').slice(0, 120),
           judge: `OpenRouter(${model})`,
         };
@@ -425,16 +439,16 @@ export async function findBestBackgroundImage({
     if (!pexelsApiKey && headline) {
       const fallbackUrl = await searchWikimediaImage(extractPexelsQuery(headline));
       if (fallbackUrl) await recordUsedBackgroundImage({ url: fallbackUrl, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-      return fallbackUrl;
+      return { url: fallbackUrl, focalX: 50, focalY: 30 };
     }
-    return '';
+    return { url: '', focalX: 50, focalY: 30 };
   }
 
   // If no Vision AI keys are available, return the first unused candidate
   if (groqKeys.length === 0 && openRouterKeys.length === 0) {
     console.log(`🖼️ [Image] Selected unused (${pool[0].source}): ${pool[0].label}`);
     await recordUsedBackgroundImage({ url: pool[0].url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-    return pool[0].url;
+    return { url: pool[0].url, focalX: 50, focalY: 30 };
   }
 
   let bestCandidate = null;
@@ -450,23 +464,25 @@ export async function findBestBackgroundImage({
     });
 
     if (!verdict) {
-      if (!bestCandidate) bestCandidate = { ...cand, score: 6, reason: 'Vision AI unavailable' };
+      if (!bestCandidate) bestCandidate = { ...cand, score: 6, focalX: 50, focalY: 30, reason: 'Vision AI unavailable' };
       break;
     }
 
     const effectiveScore = verdict.hasWatermark ? 1 : verdict.score;
+    const focalX = verdict.focalX ?? 50;
+    const focalY = verdict.focalY ?? 30;
     console.log(
-      `🧐 [ImageJudge] ${cand.source} score=${effectiveScore}/10 wm=${verdict.hasWatermark} (${verdict.judge}): ${verdict.reason} | ${cand.label}`
+      `🧐 [ImageJudge] ${cand.source} score=${effectiveScore}/10 wm=${verdict.hasWatermark} focus=(${focalX}%,${focalY}%) (${verdict.judge}): ${verdict.reason} | ${cand.label}`
     );
 
     if (!bestCandidate || effectiveScore > bestCandidate.score) {
-      bestCandidate = { ...cand, score: effectiveScore, reason: verdict.reason };
+      bestCandidate = { ...cand, score: effectiveScore, focalX, focalY, reason: verdict.reason };
     }
 
     if (effectiveScore >= MIN_IMAGE_SCORE && !verdict.hasWatermark) {
-      console.log(`✅ [ImageJudge] Approved (${cand.source}, ${effectiveScore}/10): ${cand.label}`);
+      console.log(`✅ [ImageJudge] Approved (${cand.source}, ${effectiveScore}/10, focus=${focalX}%,${focalY}%): ${cand.label}`);
       await recordUsedBackgroundImage({ url: cand.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-      return cand.url;
+      return { url: cand.url, focalX, focalY };
     }
   }
 
@@ -476,12 +492,14 @@ export async function findBestBackgroundImage({
     console.warn(`⚠️ [ImageJudge] Best candidate scored ${chosen.score}/10 ("${chosen.label}"); fetching clean editorial Pexels fallback...`);
     const safeFallbacks = await searchPexelsCandidates('government capitol financial skyline night', pexelsApiKey, 3, usedUrls);
     if (safeFallbacks.length > 0) {
-      chosen = { ...safeFallbacks[0], score: 6 };
+      chosen = { ...safeFallbacks[0], score: 6, focalX: 50, focalY: 40 };
     }
   }
-  console.log(`🖼️ [ImageJudge] Picked best unused (${chosen.source}, ${chosen.score || '?'}/10): ${chosen.label}`);
+  const finalFocalX = chosen.focalX ?? 50;
+  const finalFocalY = chosen.focalY ?? 30;
+  console.log(`🖼️ [ImageJudge] Picked best unused (${chosen.source}, ${chosen.score || '?'}/10, focus=${finalFocalX}%,${finalFocalY}%): ${chosen.label}`);
   await recordUsedBackgroundImage({ url: chosen.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-  return chosen.url;
+  return { url: chosen.url, focalX: finalFocalX, focalY: finalFocalY };
 }
 
 export async function createImageRenderer() {
@@ -514,12 +532,12 @@ export async function createImageRenderer() {
   });
 
   return {
-    async render({ title, subline = 'bbnews.cc', imgUrl, width = 1080, height = 1080 }) {
+    async render({ title, subline = 'bbnews.cc', imgUrl, width = 1080, height = 1080, focalX = 50, focalY = 30 }) {
       const page = await browser.newPage();
       try {
         await page.setViewport({ width, height, deviceScaleFactor: 1 });
         const cleanTitle = String(title || '').replace(/\*\*/g, '').trim();
-        const html = buildImageHtml({ title: cleanTitle, subline, img_url: imgUrl, width, height });
+        const html = buildImageHtml({ title: cleanTitle, subline, img_url: imgUrl, width, height, focalX, focalY });
         await page.setContent(html, { waitUntil: 'networkidle0', timeout: 30000 });
         await page.waitForFunction(() => window.__BBN_READY__ === true, { timeout: 10000 });
         const canvasEl = await page.$('.canvas');
