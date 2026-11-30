@@ -1063,8 +1063,8 @@ function isValidClientArticle(item) {
     return false;
   }
 
-  // Reject AI refusal/error placeholders or scraped paywall/cookie banners
-  if (/(no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|cookie consent|not financial news|enable javascript|access denied|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar)/i.test(rawTitle)) {
+  // Reject AI refusal/error placeholders or scraped paywall/cookie/blocked banners
+  if (/(no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|cookie consent|not financial news|enable javascript|access denied|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i.test(rawTitle)) {
     return false;
   }
 

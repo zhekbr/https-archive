@@ -20,7 +20,7 @@ const STOP_WORDS = new Set([
 
 // Reject logos, flags, maps, diagrams, icons, watermarks, screens, animals, kids/cosplay/family events, vintage/irrelevant shots
 const WIKIMEDIA_BLOCKED_RE =
-  /(logo|flag|map|coat[\s_-]of[\s_-]arms|seal|emblem|icon|banner|diagram|chart|signature|stamp|crest|badge|symbol|locator|outline|blank|vector|watermark|screenshot|headline|newspaper|cover|poster|living[\s_-]room|bedroom|kitchen|bathroom|selfie|wedding|church|monastery|cathedral|restaurant|food|menu|flower|garden|statue|painting|museum[\s_-]interior|gravestone|cemetery|bird|crow|raven|vulture|eagle|hawk|pigeon|duck|animal|dog|cat|insect|fish|cookie|login|signup|child|kid|boy|girl|toddler|baby|family|cosplay|costume|halloween|parade|festival|toy|school|playground|mascot|cartoon|comic|open[\s_-]house|airshow[\s_-]crowd|19[0-8]\d)/i;
+  /(logo|flag|map|coat[\s_-]of[\s_-]arms|seal|emblem|icon|banner|diagram|chart|signature|stamp|crest|badge|symbol|locator|outline|blank|vector|watermark|screenshot|headline|newspaper|cover|poster|living[\s_-]room|bedroom|kitchen|bathroom|selfie|wedding|church|monastery|cathedral|restaurant|food|menu|flower|garden|statue|painting|museum[\s_-]interior|gravestone|cemetery|bird|crow|raven|vulture|eagle|hawk|pigeon|duck|animal|dog|cat|insect|fish|cookie|login|signup|child|kid|boy|girl|toddler|baby|family|cosplay|costume|halloween|parade|festival|toy|school|playground|mascot|cartoon|comic|open[\s_-]house|airshow[\s_-]crowd|jersey|t-shirt|tshirt|shirt|soccer|football|sport|player|athlete|sofa|couch|locker|gym|party|concert|19[0-8]\d)/i;
 
 const VISION_GROQ_MODEL = process.env.VISION_GROQ_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
 const VISION_OPENROUTER_MODELS = [
@@ -470,7 +470,15 @@ export async function findBestBackgroundImage({
     }
   }
 
-  const chosen = bestCandidate || pool[0];
+  let chosen = bestCandidate || pool[0];
+  // Never publish a Vision-AI-rejected low-score photo (score <= 4); swap to clean editorial Pexels fallback
+  if (chosen && typeof chosen.score === 'number' && chosen.score <= 4 && pexelsApiKey) {
+    console.warn(`⚠️ [ImageJudge] Best candidate scored ${chosen.score}/10 ("${chosen.label}"); fetching clean editorial Pexels fallback...`);
+    const safeFallbacks = await searchPexelsCandidates('government capitol financial skyline night', pexelsApiKey, 3, usedUrls);
+    if (safeFallbacks.length > 0) {
+      chosen = { ...safeFallbacks[0], score: 6 };
+    }
+  }
   console.log(`🖼️ [ImageJudge] Picked best unused (${chosen.source}, ${chosen.score || '?'}/10): ${chosen.label}`);
   await recordUsedBackgroundImage({ url: chosen.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
   return chosen.url;

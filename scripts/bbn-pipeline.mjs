@@ -1202,6 +1202,10 @@ async function main() {
 
       // 5. Fetch full text via Jina AI
       const fullText = await fetchFullArticleText(item.link, item.contentSnippet);
+      if (!fullText || fullText.trim().length < 160) {
+        console.warn(`🗑️ [Guard] Skipping candidate with insufficient scraped text (${(fullText || '').trim().length} chars): "${item.title}"`);
+        continue;
+      }
 
       // 6. Generate long-form EN and PT editorial versions
       // Paid OpenRouter (deepseek-v3.2 / gemini-2.5-flash-lite / gpt-4o-mini) allowed at most 1 article every 3h
@@ -1224,11 +1228,16 @@ async function main() {
         const cleanEnHeadline = String(enEd.headline || analysis.headline || item.title).replace(/\*\*/g, '').trim();
         const cleanPtHeadline = String(ptEd.headline || cleanEnHeadline).replace(/\*\*/g, '').trim();
 
-        // Guard against cookie-consent / paywall / AI refusal garbage ever reaching the site or social media
+        // Guard against cookie-consent / paywall / blocked / AI refusal garbage ever reaching the site or social media
         const GARBAGE_HEADLINE_RE =
-          /(cookie consent|not financial news|enable javascript|access denied|subscribe to read|no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|no news content|missing article|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|conte[úu]do indispon[íi]vel)/i;
-        if (GARBAGE_HEADLINE_RE.test(cleanEnHeadline) || GARBAGE_HEADLINE_RE.test(cleanPtHeadline)) {
-          console.warn(`🗑️ [Guard] Rejected paywall/cookie/AI-error garbage article: "${cleanEnHeadline}"`);
+          /(cookie consent|not financial news|enable javascript|access denied|subscribe to read|no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|no news content|missing article|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|no article content|blocked by paywall|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|conte[úu]do indispon[íi]vel|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i;
+        const rawImageHeadline = String(enEd.image_headline || '').trim();
+        if (
+          GARBAGE_HEADLINE_RE.test(cleanEnHeadline) ||
+          GARBAGE_HEADLINE_RE.test(cleanPtHeadline) ||
+          GARBAGE_HEADLINE_RE.test(rawImageHeadline)
+        ) {
+          console.warn(`🗑️ [Guard] Rejected paywall/cookie/blocked/AI-error garbage article: "${cleanEnHeadline}"`);
           continue;
         }
 
