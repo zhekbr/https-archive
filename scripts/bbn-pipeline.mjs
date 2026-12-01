@@ -59,11 +59,11 @@ const OPENROUTER_MODELS = (
       ]
 ).filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
-// Ultra-cheap high-quality paid OpenRouter models (used at most 1 article every 3 hours)
+// Ultra-cheap high-quality paid OpenRouter models (fast Gemini 2.5 Flash-Lite first to avoid DeepSeek timeouts)
 const OPENROUTER_PAID_MODELS = [
-  'deepseek/deepseek-v3.2',       // $0.26/M in, $0.38/M out — elite long-form writing
-  'google/gemini-2.5-flash-lite', // $0.10/M in, $0.40/M out — fast & fluent EN/PT
-  'openai/gpt-4o-mini',           // $0.15/M in, $0.60/M out — rock-solid fallback
+  'google/gemini-2.5-flash-lite', // $0.10/M in, $0.40/M out — blazing fast (~2-4s) & fluent EN/PT
+  'openai/gpt-4o-mini',           // $0.15/M in, $0.60/M out — fast & rock-solid fallback
+  'deepseek/deepseek-v3.2',       // $0.26/M in, $0.38/M out — backup (slower under peak load)
 ];
 const OPENROUTER_PAID_INTERVAL_MINUTES = parseInt(process.env.OPENROUTER_PAID_INTERVAL_MINUTES || '180', 10); // 3 hours
 
