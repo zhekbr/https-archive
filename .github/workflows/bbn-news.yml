@@ -19,7 +19,7 @@ concurrency:
 jobs:
   fetch-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -44,10 +44,10 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_MODEL: google/gemma-4-31b-it:free
           JINA_API_KEY: ${{ secrets.JINA_API_KEY }}
+          JINA_API_KEY2: ${{ secrets.JINA_API_KEY2 }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           POSTPULSE_CLIENT_ID: ${{ secrets.POSTPULSE_CLIENT_ID }}
           POSTPULSE_CLIENT_SECRET: ${{ secrets.POSTPULSE_CLIENT_SECRET }}
           POSTPULSE_REFRESH_TOKEN: ${{ secrets.POSTPULSE_REFRESH_TOKEN }}
-          JINA_API_KEY2: ${{ secrets.JINA_API_KEY2 }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: node scripts/bbn-pipeline.mjs
