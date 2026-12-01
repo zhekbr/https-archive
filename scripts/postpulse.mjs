@@ -368,8 +368,9 @@ export async function publishToPostPulse({
   const results = [];
   const errors = [];
 
-  // Platforms that render rich clickable Open Graph / Twitter Link Preview Cards (1200x630 via Cloudflare OG Worker)
-  const LINK_CARD_PLATFORMS = new Set(['THREADS', 'X_TWITTER', 'FACEBOOK']);
+  // Platforms that auto-render rich clickable Link Preview Cards from a URL in text (1200x630 via Cloudflare OG Worker).
+  // Facebook Graph API via PostPulse does not set the separate `link` field, so Facebook gets the 1080x1080 visual card + clickable URL in caption!
+  const LINK_CARD_PLATFORMS = new Set(['THREADS', 'X_TWITTER']);
 
   for (const acc of accounts) {
     // Smart rolling-24h rate limiter for Instagram (24/24h), X (16/24h), and TikTok (12/24h)
@@ -440,6 +441,8 @@ export async function publishToPostPulse({
         // Facebook Feed link card
         content = `${cleanSummary}\n\n${articleUrl}`;
       }
+    } else if (acc.type === 'FACEBOOK' && articleUrl) {
+      content = `${cleanSummary}\n\n${articleUrl}${cleanTag ? `\n\n${cleanTag}` : ''}`.trim();
     } else if (acc.type === 'X_TWITTER' && baseText.length > 265) {
       content = `${baseText.slice(0, 262)}...`;
     } else {
