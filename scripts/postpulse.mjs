@@ -306,7 +306,19 @@ export async function publishToPostPulse({
   serviceRoleKey = '',
   delayMinutes = 2,
 }) {
-  const imageMediaPath = imageUrl ? await importPostPulseMedia({ accessToken, imageUrl }) : '';
+  // Lazy-import PNG only if a channel actually needs it (saves API time when Reels + Link Cards handle all platforms)
+  let imageMediaPath = '';
+  let imageImported = false;
+  async function ensureImageMedia() {
+    if (!imageImported) {
+      imageImported = true;
+      if (imageUrl) {
+        imageMediaPath = await importPostPulseMedia({ accessToken, imageUrl });
+      }
+    }
+    return imageMediaPath;
+  }
+
   let videoMediaPath = '';
   if (videoUrl) {
     try {
@@ -327,25 +339,33 @@ export async function publishToPostPulse({
   const results = [];
   const errors = [];
 
+  // Platforms that render rich clickable Open Graph / Twitter Link Preview Cards (1200x630 via Cloudflare OG Worker)
+  const LINK_CARD_PLATFORMS = new Set(['THREADS', 'X_TWITTER', 'FACEBOOK']);
+
   for (const acc of accounts) {
     const platformSettings = { type: acc.type };
-    let attachmentPath = imageMediaPath;
-
+    let attachmentPath = '';
     let useLinkOnly = false;
+
     if (acc.type === 'INSTAGRAM') {
       if (videoMediaPath) {
         platformSettings.publicationType = 'REELS';
         attachmentPath = videoMediaPath;
       } else {
         platformSettings.publicationType = 'FEED';
+        attachmentPath = await ensureImageMedia();
       }
-    } else if (acc.type === 'FACEBOOK') {
-      platformSettings.publicationType = 'FEED';
-    } else if (acc.type === 'THREADS' && articleUrl) {
-      // Threads rich link preview card (Bloomberg / Economist style):
-      // Send clean description + article URL with NO separate image attachment so Threads renders the clickable OG card!
+    } else if (LINK_CARD_PLATFORMS.has(acc.type) && articleUrl) {
+      // Rich clickable Link Preview Card (Bloomberg / Economist style):
+      // Send clean description + article URL with NO separate image attachment so the platform renders our 1200x630 OG card!
+      if (acc.type === 'FACEBOOK') {
+        platformSettings.publicationType = 'FEED';
+      }
       useLinkOnly = true;
       attachmentPath = '';
+    } else if (acc.type === 'FACEBOOK') {
+      platformSettings.publicationType = 'FEED';
+      attachmentPath = await ensureImageMedia();
     } else if (acc.type === 'TIK_TOK') {
       const check = evaluateTikTokEligibility({ score, timestamps: tiktokTimestamps });
       if (!check.allowed) {
@@ -355,9 +375,9 @@ export async function publishToPostPulse({
       console.log(`🎯 [PostPulse:TIK_TOK] Allowed (${check.reason})`);
       platformSettings.title = stripMarkdown(headline || '').slice(0, 90);
       platformSettings.privacyLevel = 'PUBLIC_TO_EVERYONE';
-      if (videoMediaPath) {
-        attachmentPath = videoMediaPath;
-      }
+      attachmentPath = videoMediaPath || await ensureImageMedia();
+    } else {
+      attachmentPath = await ensureImageMedia();
     }
 
     if (!useLinkOnly && !attachmentPath) continue;
@@ -365,12 +385,24 @@ export async function publishToPostPulse({
     // Platform-specific content formatting
     let content;
     if (useLinkOnly) {
-      // Threads 500-char limit: clean summary + clickable article URL
-      const maxDesc = Math.max(80, 485 - articleUrl.length);
-      const shortSummary = cleanSummary.length > maxDesc
-        ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
-        : cleanSummary;
-      content = `${shortSummary}\n\n${articleUrl}`;
+      if (acc.type === 'X_TWITTER') {
+        // X counts every URL as 23 chars (t.co) within 280-char total limit -> reserve 25 chars for "\n\n" + URL
+        const maxDesc = 250;
+        const shortSummary = cleanSummary.length > maxDesc
+          ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
+          : cleanSummary;
+        content = `${shortSummary}\n\n${articleUrl}`;
+      } else if (acc.type === 'THREADS') {
+        // Threads 500-char limit
+        const maxDesc = Math.max(80, 485 - articleUrl.length);
+        const shortSummary = cleanSummary.length > maxDesc
+          ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
+          : cleanSummary;
+        content = `${shortSummary}\n\n${articleUrl}`;
+      } else {
+        // Facebook Feed link card
+        content = `${cleanSummary}\n\n${articleUrl}`;
+      }
     } else if (acc.type === 'X_TWITTER' && baseText.length > 275) {
       content = `${baseText.slice(0, 272)}...`;
     } else {
