@@ -14,15 +14,33 @@ const FALLBACK_ACCOUNTS = [
 
 const SUPPORTED_PLATFORMS = new Set(['INSTAGRAM', 'X_TWITTER', 'TIK_TOK', 'FACEBOOK', 'THREADS']);
 const DEFAULT_FB_CHAT_ID = process.env.POSTPULSE_FACEBOOK_PAGE_ID || '1226176870572281';
-const TIKTOK_FALLBACK_MINUTES = parseInt(process.env.TIKTOK_FALLBACK_MINUTES || '75', 10); // 1h15
-const TIKTOK_MAX_POSTS_24H = parseInt(process.env.TIKTOK_MAX_POSTS_24H || '12', 10);
-const TIKTOK_PRIORITY_SCORE = parseInt(process.env.TIKTOK_PRIORITY_SCORE || '10', 10);
 
-async function loadTikTokPostTimestamps({ supabaseUrl, serviceRoleKey }) {
-  if (!supabaseUrl || !serviceRoleKey) return [];
+const PLATFORM_RATE_LIMITS = {
+  TIK_TOK: {
+    serviceKey: 'tiktok_rate_limit',
+    max24h: parseInt(process.env.TIKTOK_MAX_POSTS_24H || '12', 10),
+    priorityScore: parseInt(process.env.TIKTOK_PRIORITY_SCORE || '10', 10),
+    fallbackMinutes: parseInt(process.env.TIKTOK_FALLBACK_MINUTES || '75', 10), // 1h15
+  },
+  INSTAGRAM: {
+    serviceKey: 'instagram_rate_limit',
+    max24h: parseInt(process.env.INSTAGRAM_MAX_POSTS_24H || '24', 10), // Safe under Meta Content Publishing API 25/50 rolling cap
+    priorityScore: parseInt(process.env.INSTAGRAM_PRIORITY_SCORE || '9', 10),
+    fallbackMinutes: parseInt(process.env.INSTAGRAM_FALLBACK_MINUTES || '45', 10),
+  },
+  X_TWITTER: {
+    serviceKey: 'x_rate_limit',
+    max24h: parseInt(process.env.X_MAX_POSTS_24H || '16', 10), // Safe under X Free API 17/24h cap
+    priorityScore: parseInt(process.env.X_PRIORITY_SCORE || '9', 10),
+    fallbackMinutes: parseInt(process.env.X_FALLBACK_MINUTES || '60', 10),
+  },
+};
+
+async function loadPlatformTimestamps({ serviceKey, supabaseUrl, serviceRoleKey }) {
+  if (!supabaseUrl || !serviceRoleKey || !serviceKey) return [];
   try {
     const cleanUrl = supabaseUrl.replace(/\/+$/, '');
-    const res = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.tiktok_rate_limit&select=access_token`, {
+    const res = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.${encodeURIComponent(serviceKey)}&select=access_token`, {
       signal: AbortSignal.timeout(10000),
       headers: {
         'apikey': serviceRoleKey,
@@ -43,12 +61,12 @@ async function loadTikTokPostTimestamps({ supabaseUrl, serviceRoleKey }) {
   }
 }
 
-async function saveTikTokPostTimestamps({ supabaseUrl, serviceRoleKey, timestamps }) {
-  if (!supabaseUrl || !serviceRoleKey) return;
+async function savePlatformTimestamps({ serviceKey, label, supabaseUrl, serviceRoleKey, timestamps }) {
+  if (!supabaseUrl || !serviceRoleKey || !serviceKey) return;
   try {
     const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    const pruned = timestamps.filter((ts) => ts >= cutoff).slice(-50);
+    const pruned = timestamps.filter((ts) => ts >= cutoff).slice(-60);
     await fetch(`${cleanUrl}/rest/v1/system_tokens?on_conflict=service`, {
       method: 'POST',
       signal: AbortSignal.timeout(10000),
@@ -59,36 +77,38 @@ async function saveTikTokPostTimestamps({ supabaseUrl, serviceRoleKey, timestamp
         'Prefer': 'resolution=merge-duplicates,return=minimal',
       },
       body: JSON.stringify({
-        service: 'tiktok_rate_limit',
+        service: serviceKey,
         access_token: JSON.stringify(pruned),
         updated_at: new Date().toISOString(),
       }),
     });
   } catch (err) {
-    console.warn(`[PostPulse:TIK_TOK] Could not persist rate-limit state: ${err.message}`);
+    console.warn(`[PostPulse:${label}] Could not persist rate-limit state: ${err.message}`);
   }
 }
 
-function evaluateTikTokEligibility({ score, timestamps }) {
+function evaluatePlatformEligibility({ platform, score, timestamps }) {
+  const cfg = PLATFORM_RATE_LIMITS[platform];
+  if (!cfg) return { allowed: true, reason: 'no cap' };
   const count24h = timestamps.length;
-  if (count24h >= TIKTOK_MAX_POSTS_24H) {
-    return { allowed: false, reason: `24h cap reached (${count24h}/${TIKTOK_MAX_POSTS_24H})` };
+  if (count24h >= cfg.max24h) {
+    return { allowed: false, reason: `24h cap reached (${count24h}/${cfg.max24h})` };
   }
-  if (score >= TIKTOK_PRIORITY_SCORE) {
-    return { allowed: true, reason: `priority score=${score}/10 (${count24h}/${TIKTOK_MAX_POSTS_24H} in 24h)` };
+  if (score >= cfg.priorityScore) {
+    return { allowed: true, reason: `priority score=${score}/10 (${count24h}/${cfg.max24h} in 24h)` };
   }
   const lastTs = timestamps.length > 0 ? timestamps[timestamps.length - 1] : 0;
   const minsSinceLast = lastTs ? Math.floor((Date.now() - lastTs) / 60000) : Infinity;
-  if (minsSinceLast >= TIKTOK_FALLBACK_MINUTES) {
+  if (minsSinceLast >= cfg.fallbackMinutes) {
     return {
       allowed: true,
-      reason: `inactivity fallback (${lastTs ? `${minsSinceLast}m` : 'first post'} >= ${TIKTOK_FALLBACK_MINUTES}m; ${count24h}/${TIKTOK_MAX_POSTS_24H} in 24h)`,
+      reason: `spacing ok (${lastTs ? `${minsSinceLast}m` : 'first post'} >= ${cfg.fallbackMinutes}m; ${count24h}/${cfg.max24h} in 24h)`,
     };
   }
-  const remaining = TIKTOK_FALLBACK_MINUTES - minsSinceLast;
+  const remaining = cfg.fallbackMinutes - minsSinceLast;
   return {
     allowed: false,
-    reason: `score=${score} < ${TIKTOK_PRIORITY_SCORE}; last post ${minsSinceLast}m ago (fallback in ${remaining}m; ${count24h}/${TIKTOK_MAX_POSTS_24H} in 24h)`,
+    reason: `score=${score} < ${cfg.priorityScore}; last post ${minsSinceLast}m ago (next slot in ${remaining}m; ${count24h}/${cfg.max24h} in 24h)`,
   };
 }
 
@@ -335,7 +355,16 @@ export async function publishToPostPulse({
   const baseText = `${cleanSummary}\n\n${cleanTag}`.trim();
 
   const accounts = await getConnectedAccounts(accessToken);
-  const tiktokTimestamps = await loadTikTokPostTimestamps({ supabaseUrl, serviceRoleKey });
+  const [tiktokTimestamps, instagramTimestamps, xTimestamps] = await Promise.all([
+    loadPlatformTimestamps({ serviceKey: PLATFORM_RATE_LIMITS.TIK_TOK.serviceKey, supabaseUrl, serviceRoleKey }),
+    loadPlatformTimestamps({ serviceKey: PLATFORM_RATE_LIMITS.INSTAGRAM.serviceKey, supabaseUrl, serviceRoleKey }),
+    loadPlatformTimestamps({ serviceKey: PLATFORM_RATE_LIMITS.X_TWITTER.serviceKey, supabaseUrl, serviceRoleKey }),
+  ]);
+  const platformTimestampsMap = {
+    TIK_TOK: tiktokTimestamps,
+    INSTAGRAM: instagramTimestamps,
+    X_TWITTER: xTimestamps,
+  };
   const results = [];
   const errors = [];
 
@@ -343,6 +372,20 @@ export async function publishToPostPulse({
   const LINK_CARD_PLATFORMS = new Set(['THREADS', 'X_TWITTER', 'FACEBOOK']);
 
   for (const acc of accounts) {
+    // Smart rolling-24h rate limiter for Instagram (24/24h), X (16/24h), and TikTok (12/24h)
+    if (PLATFORM_RATE_LIMITS[acc.type]) {
+      const check = evaluatePlatformEligibility({
+        platform: acc.type,
+        score,
+        timestamps: platformTimestampsMap[acc.type] || [],
+      });
+      if (!check.allowed) {
+        console.log(`⏭️ [PostPulse:${acc.type}] Skipped (${check.reason})`);
+        continue;
+      }
+      console.log(`🎯 [PostPulse:${acc.type}] Allowed (${check.reason})`);
+    }
+
     const platformSettings = { type: acc.type };
     let attachmentPath = '';
     let useLinkOnly = false;
@@ -367,12 +410,6 @@ export async function publishToPostPulse({
       platformSettings.publicationType = 'FEED';
       attachmentPath = await ensureImageMedia();
     } else if (acc.type === 'TIK_TOK') {
-      const check = evaluateTikTokEligibility({ score, timestamps: tiktokTimestamps });
-      if (!check.allowed) {
-        console.log(`⏭️ [PostPulse:TIK_TOK] Skipped (${check.reason})`);
-        continue;
-      }
-      console.log(`🎯 [PostPulse:TIK_TOK] Allowed (${check.reason})`);
       platformSettings.title = stripMarkdown(headline || '').slice(0, 90);
       platformSettings.privacyLevel = 'PUBLIC_TO_EVERYONE';
       attachmentPath = videoMediaPath || await ensureImageMedia();
@@ -386,8 +423,8 @@ export async function publishToPostPulse({
     let content;
     if (useLinkOnly) {
       if (acc.type === 'X_TWITTER') {
-        // X counts every URL as 23 chars (t.co) within 280-char total limit -> reserve 25 chars for "\n\n" + URL
-        const maxDesc = 250;
+        // X counts every URL as 23 chars (t.co) within 280-char total limit -> keep strictly <= 240 chars + "\n\n" + URL (never triggers X Premium long-post error)
+        const maxDesc = 240;
         const shortSummary = cleanSummary.length > maxDesc
           ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
           : cleanSummary;
@@ -403,8 +440,8 @@ export async function publishToPostPulse({
         // Facebook Feed link card
         content = `${cleanSummary}\n\n${articleUrl}`;
       }
-    } else if (acc.type === 'X_TWITTER' && baseText.length > 275) {
-      content = `${baseText.slice(0, 272)}...`;
+    } else if (acc.type === 'X_TWITTER' && baseText.length > 265) {
+      content = `${baseText.slice(0, 262)}...`;
     } else {
       content = baseText;
     }
@@ -444,9 +481,16 @@ export async function publishToPostPulse({
         : acc.type;
       results.push(label);
 
-      if (acc.type === 'TIK_TOK') {
-        tiktokTimestamps.push(Date.now());
-        await saveTikTokPostTimestamps({ supabaseUrl, serviceRoleKey, timestamps: tiktokTimestamps });
+      if (PLATFORM_RATE_LIMITS[acc.type]) {
+        const tsList = platformTimestampsMap[acc.type];
+        tsList.push(Date.now());
+        await savePlatformTimestamps({
+          serviceKey: PLATFORM_RATE_LIMITS[acc.type].serviceKey,
+          label: acc.type,
+          supabaseUrl,
+          serviceRoleKey,
+          timestamps: tsList,
+        });
       }
     } else {
       console.warn(`⚠️ [PostPulse:${acc.type}] HTTP ${res.status}: ${respText.slice(0, 200)}`);
