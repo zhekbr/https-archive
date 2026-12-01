@@ -676,7 +676,9 @@ function generateArticlePage(post, template, lang) {
   const dict = I18N[lang];
   const description = post.summary || post.body.replace(/\n/g, ' ').slice(0, 160).trim();
   const canonicalUrl = `${CONFIG.baseUrl}/${lang}/news/${post.slug}`;
-  const ogImage = CONFIG.baseUrl + CONFIG.defaultOgImage;
+  const ogImage = (post.img_post && /^https?:\/\//i.test(post.img_post))
+    ? post.img_post
+    : (CONFIG.baseUrl + CONFIG.defaultOgImage);
   const breadcrumb = esc(post.title.slice(0, 45)) + (post.title.length > 45 ? '…' : '');
   const hasStructuredSections = Boolean(
     isValidSection(post.article_lead) || isValidSection(post.data_figures) || isValidSection(post.scenario) ||

@@ -1241,7 +1241,11 @@ async function main() {
           continue;
         }
 
-        // 7. Generate 1080x1080 PNG card + 1080x1920 9:16 MP4 Reel & upload to Supabase Storage
+        const enSlug = toSlug(cleanEnHeadline);
+        const ptSlug = toSlug(cleanPtHeadline);
+        const enArticleUrl = enSlug ? `https://bbnews.cc/en/news/${enSlug}` : '';
+
+        // 7. Generate 1080x1080 PNG card + 1200x630 clean OG JPEG + 1080x1920 9:16 MP4 Reel & upload to Supabase Storage
         let imgPostUrl = '';
         let reelVideoUrl = '';
         if (imageRenderer) {
@@ -1265,7 +1269,7 @@ async function main() {
               .replace(/\.+$/, '')
               .trim();
 
-            // 7a. Square 1080x1080 PNG (X, Threads, Facebook, Supabase img_post)
+            // 7a. Square 1080x1080 PNG (X, Facebook, Supabase img_post)
             const { buffer, filename } = await imageRenderer.render({
               title: cardTitle,
               subline: 'bbnews.cc',
@@ -1283,6 +1287,40 @@ async function main() {
               contentType: 'image/png',
             });
             console.log(`🖼️ [Image] Uploaded 1080x1080 PNG to Supabase Storage: ${filename}`);
+
+            // 7a-OG. Clean 1200x630 horizontal OG JPEG (zero text overlay, Vision-AI centered) for Threads / X / WhatsApp link cards
+            if (bgUrl && enSlug && typeof imageRenderer.renderCleanOg === 'function') {
+              try {
+                const ogRendered = await imageRenderer.renderCleanOg({
+                  imgUrl: bgUrl,
+                  width: 1200,
+                  height: 630,
+                  focalX,
+                  focalY,
+                });
+                if (ogRendered?.buffer) {
+                  await uploadImageToSupabase({
+                    buffer: ogRendered.buffer,
+                    filename: `og/${enSlug}.jpg`,
+                    supabaseUrl: SUPABASE_URL,
+                    serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+                    contentType: 'image/jpeg',
+                  });
+                  if (ptSlug && ptSlug !== enSlug) {
+                    await uploadImageToSupabase({
+                      buffer: ogRendered.buffer,
+                      filename: `og/${ptSlug}.jpg`,
+                      supabaseUrl: SUPABASE_URL,
+                      serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+                      contentType: 'image/jpeg',
+                    });
+                  }
+                  console.log(`🔗 [OG] Uploaded 1200x630 clean link-card photo: og/${enSlug}.jpg`);
+                }
+              } catch (ogErr) {
+                console.warn(`⚠️ [OG] Clean 1200x630 render failed (will fallback to img_post): ${ogErr.message}`);
+              }
+            }
 
             // 7b. Vertical 1080x1920 9:16 MP4 Reel (Instagram Reels + TikTok)
             if (postPulseToken) {
@@ -1317,16 +1355,17 @@ async function main() {
           }
         }
 
-        // 8. Optionally publish to PostPulse (Reels for IG/TikTok + PNG for X/Threads/FB)
+        // 8. Optionally publish to PostPulse (Reels for IG/TikTok, Link Card for Threads, PNG for X/FB)
         let postedSocial = false;
         let postedChannels = [];
-        if (postPulseToken && (imgPostUrl || reelVideoUrl)) {
+        if (postPulseToken && (imgPostUrl || reelVideoUrl || enArticleUrl)) {
           try {
             const ppRes = await publishToPostPulse({
               accessToken: postPulseToken,
               headline: cleanEnHeadline,
               summary: enEd.summary || enEd.hook || cleanEnHeadline,
               tag: enEd.tag || analysis.tags || '#Bitcoin #Crypto',
+              articleUrl: enArticleUrl,
               imageUrl: imgPostUrl,
               videoUrl: reelVideoUrl,
               score,

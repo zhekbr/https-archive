@@ -298,6 +298,7 @@ export async function publishToPostPulse({
   headline,
   summary,
   tag,
+  articleUrl = '',
   imageUrl,
   videoUrl = '',
   score = 8,
@@ -330,6 +331,7 @@ export async function publishToPostPulse({
     const platformSettings = { type: acc.type };
     let attachmentPath = imageMediaPath;
 
+    let useLinkOnly = false;
     if (acc.type === 'INSTAGRAM') {
       if (videoMediaPath) {
         platformSettings.publicationType = 'REELS';
@@ -339,6 +341,11 @@ export async function publishToPostPulse({
       }
     } else if (acc.type === 'FACEBOOK') {
       platformSettings.publicationType = 'FEED';
+    } else if (acc.type === 'THREADS' && articleUrl) {
+      // Threads rich link preview card (Bloomberg / Economist style):
+      // Send clean description + article URL with NO separate image attachment so Threads renders the clickable OG card!
+      useLinkOnly = true;
+      attachmentPath = '';
     } else if (acc.type === 'TIK_TOK') {
       const check = evaluateTikTokEligibility({ score, timestamps: tiktokTimestamps });
       if (!check.allowed) {
@@ -353,17 +360,27 @@ export async function publishToPostPulse({
       }
     }
 
-    if (!attachmentPath) continue;
+    if (!useLinkOnly && !attachmentPath) continue;
 
-    // X/Twitter 280-char safety
-    const content = acc.type === 'X_TWITTER' && baseText.length > 275
-      ? `${baseText.slice(0, 272)}...`
-      : baseText;
+    // Platform-specific content formatting
+    let content;
+    if (useLinkOnly) {
+      // Threads 500-char limit: clean summary + clickable article URL
+      const maxDesc = Math.max(80, 485 - articleUrl.length);
+      const shortSummary = cleanSummary.length > maxDesc
+        ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
+        : cleanSummary;
+      content = `${shortSummary}\n\n${articleUrl}`;
+    } else if (acc.type === 'X_TWITTER' && baseText.length > 275) {
+      content = `${baseText.slice(0, 272)}...`;
+    } else {
+      content = baseText;
+    }
 
-    const postObj = {
-      content,
-      attachmentPaths: [attachmentPath],
-    };
+    const postObj = { content };
+    if (attachmentPath) {
+      postObj.attachmentPaths = [attachmentPath];
+    }
     if (acc.chatId) {
       postObj.chatId = acc.chatId;
     }

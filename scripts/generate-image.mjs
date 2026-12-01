@@ -551,6 +551,27 @@ export async function createImageRenderer() {
         await page.close();
       }
     },
+    async renderCleanOg({ imgUrl, width = 1200, height = 630, focalX = 50, focalY = 30 }) {
+      const safeImgUrl = /^https?:\/\//i.test(String(imgUrl || '').trim()) ? String(imgUrl).trim() : '';
+      if (!safeImgUrl) return null;
+      const safeX = Math.max(0, Math.min(100, Number.isFinite(Number(focalX)) ? Math.round(Number(focalX)) : 50));
+      const safeY = Math.max(0, Math.min(100, Number.isFinite(Number(focalY)) ? Math.round(Number(focalY)) : 30));
+      const escUrl = safeImgUrl.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const page = await browser.newPage();
+      try {
+        await page.setViewport({ width, height, deviceScaleFactor: 1 });
+        const html = `<!DOCTYPE html><html><head><style>
+          *{margin:0;padding:0;box-sizing:border-box;}
+          html,body{width:${width}px;height:${height}px;overflow:hidden;background:#0d0d0d;}
+          img{width:100%;height:100%;object-fit:cover;object-position:${safeX}% ${safeY}%;filter:contrast(1.05) brightness(1.03) saturate(1.04);display:block;}
+        </style></head><body><img src="${escUrl}" crossorigin="anonymous" alt="" /></body></html>`;
+        await page.setContent(html, { waitUntil: 'networkidle0', timeout: 25000 });
+        const buffer = await page.screenshot({ type: 'jpeg', quality: 86 });
+        return { buffer };
+      } finally {
+        await page.close();
+      }
+    },
     async close() {
       await browser.close();
     },
