@@ -1355,7 +1355,80 @@ async function main() {
           }
         }
 
-        // 8. Optionally publish to PostPulse (Reels for IG/TikTok, Link Card for Threads, PNG for X/FB)
+        // 8. Insert into Supabase FIRST so bbnews.cc/en/news/<slug> + Cloudflare OG Worker are 100% live BEFORE social crawlers (Threads/Meta) fetch the URL!
+        const enRaw = {
+          headline: cleanEnHeadline,
+          title: cleanEnHeadline,
+          hook: enEd.hook || analysis.hook || '',
+          summary: enEd.summary || '',
+          article_lead: enEd.article_lead || '',
+          data_figures: enEd.data_figures || 'Not applicable.',
+          scenario: enEd.scenario || '',
+          quote_text: enEd.quote_text || 'Not applicable.',
+          insight: enEd.insight || '',
+          market_reaction: enEd.market_reaction || 'Not applicable.',
+          conteudo_blog: assembleFallbackMarkdown(enEd, item, 'en'),
+          content: assembleFallbackMarkdown(enEd, item, 'en'),
+          tag: enEd.tag || analysis.tags || '#Bitcoin #Geopolitics',
+          source_url: item.link,
+          link: item.link,
+          source_name: item.source,
+          img_post: imgPostUrl || undefined,
+          USE_LINK: postPulseToken ? 'yes' : 'no',
+          slug: enSlug,
+        };
+
+        const ptRaw = {
+          headline: cleanPtHeadline,
+          title: cleanPtHeadline,
+          hook: ptEd.hook || '',
+          summary: ptEd.summary || '',
+          article_lead: ptEd.article_lead || '',
+          data_figures: ptEd.data_figures || 'Não se aplica.',
+          scenario: ptEd.scenario || '',
+          quote_text: ptEd.quote_text || 'Não se aplica.',
+          insight: ptEd.insight || '',
+          market_reaction: ptEd.market_reaction || 'Não se aplica.',
+          conteudo_blog: assembleFallbackMarkdown(ptEd, item, 'pt'),
+          content: assembleFallbackMarkdown(ptEd, item, 'pt'),
+          tag: ptEd.tag || enRaw.tag,
+          source_url: item.link,
+          link: item.link,
+          source_name: item.source,
+          img_post: imgPostUrl || undefined,
+          USE_LINK: postPulseToken ? 'yes' : 'no',
+          slug: ptSlug,
+        };
+
+        const enPayload = buildSchemaMatchedPayload(enCols, enRaw);
+        const ptPayload = buildSchemaMatchedPayload(ptCols, ptRaw);
+
+        await supabaseRequest('articles', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify(enPayload),
+        });
+        console.log(`✅ [Supabase] Inserted EN article: ${enRaw.headline}`);
+
+        if (ptCols.size > 0) {
+          await supabaseRequest('artigos', {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify(ptPayload),
+          });
+          console.log(`✅ [Supabase] Inserted PT article: ${ptRaw.headline}`);
+        }
+
+        // Warm up OG URL + same-origin OG image before Threads/Meta crawls it
+        if (enArticleUrl) {
+          try {
+            await fetch(enArticleUrl, { signal: AbortSignal.timeout(8000) });
+          } catch {
+            // non-fatal warmup
+          }
+        }
+
+        // 9. Publish to PostPulse (Reels for IG/TikTok, Link Card for Threads, PNG for X/FB)
         let postedSocial = false;
         let postedChannels = [];
         if (postPulseToken && (imgPostUrl || reelVideoUrl || enArticleUrl)) {
@@ -1378,71 +1451,6 @@ async function main() {
           } catch (ppErr) {
             console.warn(`⚠️ [PostPulse] Failed for "${cleanEnHeadline}": ${ppErr.message}`);
           }
-        }
-
-        const useLinkFlag = postedSocial ? 'yes' : 'no';
-
-        const enRaw = {
-          headline: cleanEnHeadline,
-          title: cleanEnHeadline,
-          hook: enEd.hook || analysis.hook || '',
-          summary: enEd.summary || '',
-          article_lead: enEd.article_lead || '',
-          data_figures: enEd.data_figures || 'Not applicable.',
-          scenario: enEd.scenario || '',
-          quote_text: enEd.quote_text || 'Not applicable.',
-          insight: enEd.insight || '',
-          market_reaction: enEd.market_reaction || 'Not applicable.',
-          conteudo_blog: assembleFallbackMarkdown(enEd, item, 'en'),
-          content: assembleFallbackMarkdown(enEd, item, 'en'),
-          tag: enEd.tag || analysis.tags || '#Bitcoin #Geopolitics',
-          source_url: item.link,
-          link: item.link,
-          source_name: item.source,
-          img_post: imgPostUrl || undefined,
-          USE_LINK: useLinkFlag,
-          slug: toSlug(cleanEnHeadline),
-        };
-
-        const ptRaw = {
-          headline: cleanPtHeadline,
-          title: cleanPtHeadline,
-          hook: ptEd.hook || '',
-          summary: ptEd.summary || '',
-          article_lead: ptEd.article_lead || '',
-          data_figures: ptEd.data_figures || 'Não se aplica.',
-          scenario: ptEd.scenario || '',
-          quote_text: ptEd.quote_text || 'Não se aplica.',
-          insight: ptEd.insight || '',
-          market_reaction: ptEd.market_reaction || 'Não se aplica.',
-          conteudo_blog: assembleFallbackMarkdown(ptEd, item, 'pt'),
-          content: assembleFallbackMarkdown(ptEd, item, 'pt'),
-          tag: ptEd.tag || enRaw.tag,
-          source_url: item.link,
-          link: item.link,
-          source_name: item.source,
-          img_post: imgPostUrl || undefined,
-          USE_LINK: useLinkFlag,
-          slug: toSlug(cleanPtHeadline),
-        };
-
-        const enPayload = buildSchemaMatchedPayload(enCols, enRaw);
-        const ptPayload = buildSchemaMatchedPayload(ptCols, ptRaw);
-
-        await supabaseRequest('articles', {
-          method: 'POST',
-          headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify(enPayload),
-        });
-        console.log(`✅ [Supabase] Inserted EN article: ${enRaw.headline}`);
-
-        if (ptCols.size > 0) {
-          await supabaseRequest('artigos', {
-            method: 'POST',
-            headers: { Prefer: 'return=minimal' },
-            body: JSON.stringify(ptPayload),
-          });
-          console.log(`✅ [Supabase] Inserted PT article: ${ptRaw.headline}`);
         }
 
         publishedCount++;
