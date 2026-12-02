@@ -945,7 +945,7 @@ CRITICAL EDITORIAL, FACT-CHECKING & ANTI-PLAGIARISM RULES (VIOLATION = FAILURE):
 7. NO RAW URLs OR "Source:" LINES: Do not include raw URLs or "Source:"/"Fonte:" boilerplate. Use **bold** markdown inside paragraphs (never inside headline) to highlight key numbers, primary data providers, and macro/crypto terms.
 8. CLOSE WITH "WHAT TO WATCH" & NEVER FORCE BITCOIN: In "insight", write sharp, original editorial analysis strictly about the ACTUAL topic of the story (helping the reader grasp why it matters, second-order consequences, strategic winners/losers, and real-world risks). ONLY discuss Bitcoin, crypto, or stablecoins when the story is genuinely about crypto, monetary liquidity, sanctions/capital controls, or broad financial risk assets — NEVER write forced robotic bridges like "Although this news does not directly mention Bitcoin..." / "Embora a notícia em si não mencione diretamente o Bitcoin...". Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts directly relevant to the story.
 
-LANGUAGE: ALL fields (except "image_headline", "wikimedia_query", "pexels_query") MUST be written strictly in ${langName}.
+LANGUAGE: ALL fields (except "image_headline", "wikimedia_query", "wikimedia_fallback_query", "subject_type", "pexels_query") MUST be written strictly in ${langName}.
 
 Return ONLY a flat JSON object with these exact keys:
 {
@@ -960,8 +960,10 @@ Return ONLY a flat JSON object with these exact keys:
   "insight": "2 to 3 deep original editorial paragraphs helping the reader understand the real implications, strategic stakes, and second-order effects of THIS specific story in BBN's own voice (ONLY mention Bitcoin/crypto if genuinely connected to the topic — NEVER force a Bitcoin angle on unrelated biotech/politics/defense stories). Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts (separate paragraphs with \\n\\n)",
   "market_reaction": "Accurate description of price, ETF, stablecoin, bond, oil, or FX reaction with exact dates and primary sources mentioned in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
   "tag": "#Hashtag1 #Hashtag2 #Hashtag3 #Hashtag4",
-  "wikimedia_query": "2 to 4 English words naming the EXACT primary subject of the story. MANDATORY RULE FOR PEOPLE: whenever the headline is about the death, appointment, resignation, arrest, indictment, or major personal action of a specific named public figure/investor/leader (e.g. 'Warren Buffett', 'Luiz Carlos Trabuco', 'Jerome Powell', 'Pedro Sanchez', 'Elon Musk'), you MUST query that person's EXACT full name (NEVER their company or a generic building!). Only avoid defaulting to 'Donald Trump' on indirect crypto-token/tariff/market stories where he is not the main personal subject. For non-person stories, name the exact landmark, military hardware, central bank, or city (e.g. 'MQ-9 Reaper drone', 'Pentagon Washington', 'Federal Reserve Washington', 'Strait of Hormuz tanker'). NEVER use generic words like 'base', 'construction', or 'people'",
-  "pexels_query": "2 to 4 English words for a dramatic, high-contrast editorial scene matching the exact subject and tone of the story (e.g. 'crypto trading chart red dark', 'military jet radar night', 'oil tanker ocean', 'stock exchange floor') — NEVER small-scale, casual, family, or generic office scenes"
+  "subject_type": "One exact value: 'person' (politician, president, minister, central banker, billionaire, CEO, public figure), 'military' (weapon system, missile, drone, fighter jet, warship, tank, airstrike, defense), 'place_institution' (central bank, parliament, court, port, oil platform, named city/landmark/company HQ), or 'market_generic' (abstract market/crypto/inflation trend with no single named person or weapon)",
+  "wikimedia_query": "2 to 5 English words naming the EXACT REAL primary subject of the story for Wikipedia/Wikimedia documentary photography. STRICT PRIORITY RULES: (1) MILITARY WEAPONS/DEFENSE: if the story mentions a specific weapon, missile, jet, drone, tank, warship, or air-defense system, name the EXACT model (e.g. 'S-400 missile system', 'F-35 Lightning II', 'MIM-104 Patriot', 'MQ-9 Reaper', 'Shahed 136', 'M142 HIMARS', 'Iron Dome', 'B-2 Spirit', 'Tomahawk missile', 'USS Gerald R. Ford'). (2) POLITICIANS & PUBLIC FIGURES: if the story centers on a politician, president, minister, central banker, executive, or public figure (statements, diplomacy, elections, appointments, deaths, arrests, indictments, sanctions), ALWAYS query their EXACT full real name (e.g. 'Luiz Inacio Lula da Silva', 'Luiz Carlos Trabuco', 'Donald Trump', 'Recep Tayyip Erdogan', 'Ilham Aliyev', 'Jerome Powell', 'Warren Buffett', 'Vladimir Putin', 'Benjamin Netanyahu', 'Volodymyr Zelenskyy'). (3) INSTITUTIONS & LANDMARKS: otherwise name the exact real institution, landmark, facility, or strait (e.g. 'Palacio do Planalto', 'Banco Central do Brasil', 'Federal Reserve Washington', 'Pentagon Washington', 'Strait of Hormuz', 'New York Stock Exchange'). NEVER use vague words like 'base', 'war', 'politics', 'construction', or 'people'",
+  "wikimedia_fallback_query": "2 to 5 English words naming a SECOND distinct real documentary subject from the SAME story in case the primary photo is unavailable or already used (e.g. if primary is 'S-400 missile system', use 'F-35 Lightning II' or 'Recep Tayyip Erdogan'; if primary is 'Luiz Carlos Trabuco', use 'Ministerio da Fazenda Brasilia'; if primary is 'MIM-104 Patriot', use 'Pentagon Washington')",
+  "pexels_query": "2 to 4 English words for a dramatic, high-contrast editorial scene matching the exact subject and tone of the story ONLY as last-resort fallback (e.g. 'crypto trading chart red dark', 'oil tanker ocean', 'stock exchange floor') — NEVER casual, family, or generic office scenes"
 }
 
 RAW NEWS DATA:
@@ -1079,6 +1081,7 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
       headline: enHeadline,
       summary: enRow.summary || enRow.hook || '',
       wikimediaQuery: photoQuery,
+      subjectType: rawPhotoQuery ? 'place_institution' : '',
       pexelsQuery: photoQuery,
       pexelsApiKey: PEXELS_API_KEY,
       groqKeys: GROQ_KEYS,
@@ -1446,6 +1449,8 @@ async function main() {
               headline: cleanEnHeadline,
               summary: enEd.summary || enEd.hook || '',
               wikimediaQuery: enEd.wikimedia_query,
+              wikimediaFallbackQuery: enEd.wikimedia_fallback_query || '',
+              subjectType: enEd.subject_type || '',
               pexelsQuery: enEd.pexels_query,
               pexelsApiKey: PEXELS_API_KEY,
               groqKeys: GROQ_KEYS,
