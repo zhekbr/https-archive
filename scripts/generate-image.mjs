@@ -41,8 +41,8 @@ function normalizeImageKey(url) {
   // Pexels photo ID normalization (e.g. pexels-photo-123456.jpeg -> pexels:123456)
   const pexelsMatch = s.match(/pexels-photo-(\d+)/i);
   if (pexelsMatch) return `pexels:${pexelsMatch[1]}`;
-  // Wikimedia thumb normalization (strip /thumb/ and /1280px-... so same file at different widths matches)
-  const wikiMatch = s.match(/upload\.wikimedia\.org\/wikipedia\/commons\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)/i);
+  // Wikimedia thumb normalization (strip /thumb/ and /1280px-... across both upload & thumb subdomains)
+  const wikiMatch = s.match(/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)/i);
   if (wikiMatch) return `wiki:${decodeURIComponent(wikiMatch[1]).toLowerCase()}`;
   return s.toLowerCase();
 }
@@ -193,7 +193,10 @@ export async function searchWikimediaCandidates(query, maxResults = 6, usedUrls 
       const ratio = width / height;
       if (ratio < 0.55 || ratio > 2.4) continue;
 
-      const url = info.thumburl || info.url || '';
+      const rawUrl = info.thumburl || info.url || '';
+      const url = rawUrl
+        .replace(/^https?:\/\/thumb\.wikimedia\.org\//i, 'https://upload.wikimedia.org/')
+        .replace(/\?utm_source=[^#]+$/i, '');
       if (!/^https?:\/\//i.test(url)) continue;
       if (isImageUsed(url, usedUrls)) continue;
 
@@ -639,6 +642,7 @@ export async function uploadImageToSupabase({
       'apikey': serviceRoleKey,
       'Authorization': `Bearer ${serviceRoleKey}`,
       'Content-Type': contentType,
+      'x-upsert': 'true',
     },
     body: buffer,
   });

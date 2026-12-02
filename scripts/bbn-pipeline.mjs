@@ -960,7 +960,7 @@ Return ONLY a flat JSON object with these exact keys:
   "insight": "2 to 3 deep original editorial paragraphs helping the reader understand the real implications, strategic stakes, and second-order effects of THIS specific story in BBN's own voice (ONLY mention Bitcoin/crypto if genuinely connected to the topic — NEVER force a Bitcoin angle on unrelated biotech/politics/defense stories). Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts (separate paragraphs with \\n\\n)",
   "market_reaction": "Accurate description of price, ETF, stablecoin, bond, oil, or FX reaction with exact dates and primary sources mentioned in the source (or '${isPt ? 'Não se aplica.' : 'Not applicable.'}' if none)",
   "tag": "#Hashtag1 #Hashtag2 #Hashtag3 #Hashtag4",
-  "wikimedia_query": "2 to 4 English words naming the EXACT landmark, military hardware/aircraft/drone/warship, central bank, exchange, or city in the story (e.g. 'MQ-9 Reaper drone', 'Pentagon Washington', 'Federal Reserve Washington', 'Strait of Hormuz tanker'). IMPORTANT: Do NOT default to 'Donald Trump' for crypto tokens, DeFi, tariffs, or market news — use financial/crypto/capitol/institution subjects instead; only query a politician's name if the story is strictly a live speech or diplomatic summit. NEVER use generic words like 'base', 'construction', or 'people'",
+  "wikimedia_query": "2 to 4 English words naming the EXACT primary subject of the story. MANDATORY RULE FOR PEOPLE: whenever the headline is about the death, appointment, resignation, arrest, indictment, or major personal action of a specific named public figure/investor/leader (e.g. 'Warren Buffett', 'Luiz Carlos Trabuco', 'Jerome Powell', 'Pedro Sanchez', 'Elon Musk'), you MUST query that person's EXACT full name (NEVER their company or a generic building!). Only avoid defaulting to 'Donald Trump' on indirect crypto-token/tariff/market stories where he is not the main personal subject. For non-person stories, name the exact landmark, military hardware, central bank, or city (e.g. 'MQ-9 Reaper drone', 'Pentagon Washington', 'Federal Reserve Washington', 'Strait of Hormuz tanker'). NEVER use generic words like 'base', 'construction', or 'people'",
   "pexels_query": "2 to 4 English words for a dramatic, high-contrast editorial scene matching the exact subject and tone of the story (e.g. 'crypto trading chart red dark', 'military jet radar night', 'oil tanker ocean', 'stock exchange floor') — NEVER small-scale, casual, family, or generic office scenes"
 }
 
@@ -1032,8 +1032,200 @@ function writeGitHubStepSummary(stats) {
   }
 }
 
+async function runRepostBySlug(rawSlug, rawPhotoQuery) {
+  const targetSlug = String(rawSlug || '').trim().toLowerCase().replace(/^\/?(?:en|pt)\/news\//i, '').replace(/\/+$/, '');
+  if (!targetSlug) return false;
+  console.log(`🔁 [Repost] Starting targeted image refresh + social repost for slug="${targetSlug}" (photoQuery="${rawPhotoQuery || 'auto'}")`);
+
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for repost mode');
+  }
+
+  const [recentEn, recentPt] = await Promise.all([
+    getRecentSupabaseRecords('articles', 200),
+    getRecentSupabaseRecords('artigos', 200),
+  ]);
+
+  const enRow = recentEn.find((r) => toSlug(r.headline || r.title || '') === targetSlug || String(r.slug || '').toLowerCase() === targetSlug);
+  if (!enRow) {
+    throw new Error(`Article slug "${targetSlug}" not found in latest 200 Supabase articles.`);
+  }
+  const enHeadline = String(enRow.headline || enRow.title || '').replace(/\*\*/g, '').trim();
+  const enTimeMs = Date.parse(enRow.created_at || '');
+  const ptRow = recentPt.find((r) => {
+    const t = Date.parse(r.created_at || '');
+    return Number.isFinite(enTimeMs) && Number.isFinite(t) && Math.abs(t - enTimeMs) < 5 * 60 * 1000;
+  });
+  const ptSlug = ptRow ? toSlug(ptRow.headline || ptRow.title || '') : '';
+  const enArticleUrl = `https://bbnews.cc/en/news/${targetSlug}`;
+  const photoQuery = String(rawPhotoQuery || '').trim() || enHeadline.split(/[,:–-]/)[0].trim();
+
+  const imageRenderer = await createImageRenderer();
+  if (!imageRenderer) throw new Error('Image renderer unavailable for repost.');
+
+  let postPulseToken = '';
+  if (POSTPULSE_CLIENT_ID && POSTPULSE_CLIENT_SECRET && POSTPULSE_REFRESH_TOKEN) {
+    postPulseToken = await getPostPulseAccessToken({
+      clientId: POSTPULSE_CLIENT_ID,
+      clientSecret: POSTPULSE_CLIENT_SECRET,
+      refreshToken: POSTPULSE_REFRESH_TOKEN,
+      supabaseUrl: SUPABASE_URL,
+      serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+    });
+  }
+
+  try {
+    const bgPick = await findBestBackgroundImage({
+      headline: enHeadline,
+      summary: enRow.summary || enRow.hook || '',
+      wikimediaQuery: photoQuery,
+      pexelsQuery: photoQuery,
+      pexelsApiKey: PEXELS_API_KEY,
+      groqKeys: GROQ_KEYS,
+      openRouterKeys: OPENROUTER_KEYS,
+      supabaseUrl: SUPABASE_URL,
+      serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+    });
+    const bgUrl = typeof bgPick === 'string' ? bgPick : (bgPick?.url || '');
+    const focalX = typeof bgPick === 'object' ? (bgPick?.focalX ?? 50) : 50;
+    const focalY = typeof bgPick === 'object' ? (bgPick?.focalY ?? 25) : 25;
+    if (!bgUrl) throw new Error(`Could not find photo for "${photoQuery}"`);
+
+    const words = enHeadline.replace(/[^a-zA-Z0-9$%.\s-]/g, ' ').trim().split(/\s+/).slice(0, 7);
+    const cardTitle = words.join(' ').toUpperCase();
+
+    // 1. Upload fresh 1080x1080 PNG
+    const { buffer, filename } = await imageRenderer.render({
+      title: cardTitle,
+      subline: 'bbnews.cc',
+      imgUrl: bgUrl,
+      width: 1080,
+      height: 1080,
+      focalX,
+      focalY,
+    });
+    const imgPostUrl = await uploadImageToSupabase({
+      buffer,
+      filename,
+      supabaseUrl: SUPABASE_URL,
+      serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+      contentType: 'image/png',
+    });
+    console.log(`🖼️ [Repost] Uploaded 1080x1080 PNG: ${filename}`);
+
+    // 2. Overwrite clean 1200x630 OG JPEG (`og/<slug>.jpg` for EN and PT)
+    if (typeof imageRenderer.renderCleanOg === 'function') {
+      const ogRendered = await imageRenderer.renderCleanOg({
+        imgUrl: bgUrl,
+        width: 1200,
+        height: 630,
+        focalX,
+        focalY,
+      });
+      if (ogRendered?.buffer) {
+        await uploadImageToSupabase({
+          buffer: ogRendered.buffer,
+          filename: `og/${targetSlug}.jpg`,
+          supabaseUrl: SUPABASE_URL,
+          serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+          contentType: 'image/jpeg',
+        });
+        if (ptSlug && ptSlug !== targetSlug) {
+          await uploadImageToSupabase({
+            buffer: ogRendered.buffer,
+            filename: `og/${ptSlug}.jpg`,
+            supabaseUrl: SUPABASE_URL,
+            serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+            contentType: 'image/jpeg',
+          });
+        }
+        console.log(`🔗 [Repost] Overwrote clean 1200x630 OG photo: og/${targetSlug}.jpg`);
+      }
+    }
+
+    // 3. Render & upload 1080x1920 9:16 MP4 Reel
+    let reelVideoUrl = '';
+    try {
+      const { buffer: vertPng } = await imageRenderer.render({
+        title: cardTitle,
+        subline: 'bbnews.cc',
+        imgUrl: bgUrl,
+        width: 1080,
+        height: 1920,
+        focalX,
+        focalY,
+      });
+      const { buffer: mp4Buf, filename: mp4Name } = await renderPngToReelMp4({
+        pngBuffer: vertPng,
+        durationSec: 7,
+      });
+      reelVideoUrl = await uploadImageToSupabase({
+        buffer: mp4Buf,
+        filename: `reels/${mp4Name}`,
+        supabaseUrl: SUPABASE_URL,
+        serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+        contentType: 'video/mp4',
+      });
+      console.log(`🎬 [Repost] Uploaded 1080x1920 MP4 Reel: reels/${mp4Name}`);
+    } catch (reelErr) {
+      console.warn(`⚠️ [Repost] Reel MP4 failed: ${reelErr.message}`);
+    }
+
+    // 4. Update `articles.img_post` (and `artigos.img_post` if present) in Supabase
+    if (enRow.id && imgPostUrl) {
+      await supabaseRequest(`articles?id=eq.${enRow.id}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ img_post: imgPostUrl }),
+      });
+      console.log(`✅ [Repost] Updated articles.img_post for id=${enRow.id}`);
+    }
+    if (ptRow?.id && imgPostUrl && Object.prototype.hasOwnProperty.call(ptRow, 'img_post')) {
+      await supabaseRequest(`artigos?id=eq.${ptRow.id}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ img_post: imgPostUrl }),
+      });
+      console.log(`✅ [Repost] Updated artigos.img_post for id=${ptRow.id}`);
+    }
+
+    // Warm up OG URL before social crawlers hit it
+    try {
+      await fetch(enArticleUrl, { signal: AbortSignal.timeout(8000) });
+    } catch {
+      // non-fatal warmup
+    }
+
+    // 5. Repost across PostPulse channels with score=10 priority
+    if (postPulseToken) {
+      const ppRes = await publishToPostPulse({
+        accessToken: postPulseToken,
+        headline: enHeadline,
+        summary: enRow.summary || enRow.hook || enHeadline,
+        tag: enRow.tag || '#Markets #Finance',
+        articleUrl: enArticleUrl,
+        imageUrl: imgPostUrl,
+        videoUrl: reelVideoUrl,
+        score: 10,
+        supabaseUrl: SUPABASE_URL,
+        serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+      });
+      console.log(`📱 [Repost] Scheduled across (${(ppRes.publishedChannels || []).join(', ')}): ${enHeadline}`);
+    }
+  } finally {
+    await imageRenderer.close();
+  }
+  return true;
+}
+
 // ── Main ────────────────────────────────────────────────────
 async function main() {
+  const repostSlug = (process.env.REPOST_SLUG || '').trim();
+  if (repostSlug) {
+    await runRepostBySlug(repostSlug, process.env.REPOST_PHOTO_QUERY || '');
+    return;
+  }
+
   console.log(`🚀 [BBN Pipeline] Starting (dryRun=${DRY_RUN}, groqKeys=${GROQ_KEYS.length}, openRouterKeys=${OPENROUTER_KEYS.length})`);
 
   const stats = {
