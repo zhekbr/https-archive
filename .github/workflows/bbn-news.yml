@@ -11,6 +11,16 @@ on:
         options:
           - 'false'
           - 'true'
+      repost_slug:
+        description: 'Opcional: slug EN para regerar foto/OG e repostar nas redes (ex: warren-buffett-legendary-investor-philanthropist-dies-96)'
+        required: false
+        default: ''
+        type: string
+      repost_photo_query:
+        description: 'Opcional: busca exata de foto para o repost (ex: Warren Buffett)'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: bbn-news-pipeline
@@ -50,4 +60,6 @@ jobs:
           POSTPULSE_CLIENT_SECRET: ${{ secrets.POSTPULSE_CLIENT_SECRET }}
           POSTPULSE_REFRESH_TOKEN: ${{ secrets.POSTPULSE_REFRESH_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          REPOST_SLUG: ${{ inputs.repost_slug || '' }}
+          REPOST_PHOTO_QUERY: ${{ inputs.repost_photo_query || '' }}
         run: node scripts/bbn-pipeline.mjs
