@@ -18,9 +18,21 @@ const STOP_WORDS = new Set([
   'with', 'after', 'amid', 'over', 'into', 'new', 'says', 'raises', 'hits',
 ]);
 
+// ZERO-TOLERANCE NSFW / NUDITY / SEXUAL / GORE / UNSAFE METADATA FIREWALL (applied to filename, URL, Commons categories, artist & description)
+const UNSAFE_MEDIA_RE =
+  /(nude|nudity|naked|topless|topfree|bare[\s_-]?chest|shirtless|unclothed|undressed|erotic|erotica|porn|pornograph|nsfw|sexual|sexually|sexy|sensual|boudoir|lingerie|underwear|bikini|swimsuit|swimwear|\bbra\b|panties|thong|cleavage|breasts?|nipples?|genitals?|buttocks?|penis|vagina|vulva|bdsm|fetish|bondage|shibari|glamour[\s_-]?photo|pin[\s_-]?up|body[\s_-]?paint|playboy|penthouse|stripper|striptease|prostitut|escort|adult[\s_-]?film|explicit|artistic[\s_-]?nud|figure[\s_-]?study|life[\s_-]?drawing|geekography|geeklendar|exey[\s_-]?panteleev|gore|bloody|corpse|dead[\s_-]?bod|cadaver|autopsy|mutilat|behead|decapitat|execution|suicide|self[\s_-]?harm|torture|massacre|atrocity|graphic[\s_-]?violence|nazi[\s_-]?propaganda|swastika|ku[\s_-]?klux)/i;
+
+// Vision AI refusal / safety-block response detector (if Vision AI refuses to process an image, treat as UNSAFE — NEVER fail-open!)
+const VISION_REFUSAL_RE =
+  /(cannot (evaluate|analyze|process|view|assist|describe|rate|score)|unable to (evaluate|analyze|process|view|assist)|inappropriate|explicit content|nudity|sexual content|nsfw|violates? (our |the )?(safety|content|usage) polic|safety filter|content_filter|prohibited content|i'?m sorry,?\s+i can'?t)/i;
+
 // Reject logos, standalone flags, maps, diagrams, icons, SVGs, watermarks, screens, animals, kids/cosplay/family events, vintage/irrelevant shots
 const WIKIMEDIA_BLOCKED_RE =
-  /(\.svg(?:\b|\.)|logo|(?:^|[\s_-])flag[\s_-]of\b|national[\s_-]flag\b|flag[\s_-]map|map[\s_-]of|locator[\s_-]map|coat[\s_-]of[\s_-]arms|(?:^|[\s_-])(?:official[\s_-]|great[\s_-])?seal[\s_-]of\b|emblem|icon|banner|diagram|chart|signature|stamp|crest|badge|symbol|locator|outline|blank|vector|watermark|screenshot|headline|newspaper|cover|poster|living[\s_-]room|bedroom|kitchen|bathroom|selfie|wedding|church|monastery|cathedral|restaurant|food|menu|flower|garden|statue|painting|museum[\s_-]interior|gravestone|cemetery|bird|crow|raven|vulture|eagle|hawk|pigeon|duck|animal|dog|cat|insect|fish|cookie|login|signup|child|kid|boy|girl|toddler|baby|family|cosplay|costume|halloween|parade|festival|toy|school|playground|mascot|cartoon|comic|open[\s_-]house|airshow[\s_-]crowd|jersey|t-shirt|tshirt|shirt|soccer|football|sport|player|athlete|sofa|couch|locker|gym|party|concert|19[0-8]\d)/i;
+  /(\.svg(?:\b|\.)|logo|(?:^|[\s_-])flag[\s_-]of\b|national[\s_-]flag\b|flag[\s_-]map|map[\s_-]of|locator[\s_-]map|this map shows|distribution map|coat[\s_-]of[\s_-]arms|(?:^|[\s_-])(?:official[\s_-]|great[\s_-])?seal[\s_-]of\b|emblem|icon|banner|diagram|chart|signature|stamp|crest|badge|symbol|locator|outline|blank|vector|watermark|screenshot|headline|newspaper|cover|poster|living[\s_-]room|bedroom|kitchen|bathroom|selfie|wedding|church|monastery|cathedral|restaurant|food|menu|flower|garden|statue|painting|museum[\s_-]interior|gravestone|cemetery|bird|crow|raven|vulture|eagle|hawk|pigeon|duck|animal|dog|cat|insect|fish|cookie|login|signup|child|kid|boy|girl|toddler|baby|family|cosplay|costume|halloween|parade|festival|toy|school|playground|mascot|cartoon|comic|open[\s_-]house|airshow[\s_-]crowd|jersey|t-shirt|tshirt|shirt|soccer|football|sport|player|athlete|sofa|couch|locker|gym|party|concert|19[0-8]\d)/i;
+
+// Pure abstract crypto/token queries that should NEVER scrape random Wikimedia Commons files (which host NSFW "Geekography" tech art)
+const ABSTRACT_CRYPTO_ONLY_RE =
+  /^\s*(zcash|zec|bitcoin|btc|ethereum|eth|solana|sol|cardano|ada|ripple|xrp|dogecoin|doge|litecoin|ltc|monero|xmr|polkadot|dot|avalanche|avax|chainlink|link|uniswap|uni|aave|tether|usdt|usdc|wlfi|defi|stablecoin|stablecoins|altcoin|altcoins|memecoin|cryptocurrency|crypto|blockchain|web3|nft|token|tokens|etf|bonsai)(\s+(cryptocurrency|crypto|token|coin|blockchain|protocol|network|price|rally|crash|etf|defi|upgrade|quantum|signature))*\s*$/i;
 
 const REAL_SUBJECT_AUTO_RE =
   /\b(missile|missiles|s-?300|s-?400|s-?500|patriot|mim-?104|f-?35|f-?16|f-?22|f-?15|b-?2|b-?52|su-?35|su-?57|j-?20|rafale|gripen|eurofighter|himars|atacms|tomahawk|shahed|mq-?9|reaper|bayraktar|iron dome|thaad|icbm|hypersonic|drone|drones|fighter jet|warship|destroyer|frigate|aircraft carrier|submarine|tank|tanks|leopard|abrams|artillery|radar|airstrike|air defense|pentagon|nato|president|prime minister|minister|chancellor|senator|governor|general|admiral|chairman|ceo|billionaire|trump|lula|trabuco|bessent|powell|putin|zelensky|zelenskyy|netanyahu|erdogan|xi jinping|khamenei|macron|starmer|merz|milei|maduro|buffett|musk|lagarde|von der leyen|aliyev|bolsonaro|haddad|moraes|galipolo|planalto|stf|kremlin|white house)\b/i;
@@ -184,9 +196,10 @@ export async function searchWikipediaPageImages(query, { langs = ['en', 'pt'], m
         generator: 'search',
         gsrsearch: cleanQuery,
         gsrlimit: '4',
-        prop: 'pageimages',
+        prop: 'pageimages|categories',
         piprop: 'thumbnail|original',
         pithumbsize: '1280',
+        cllimit: '30',
         format: 'json',
       });
 
@@ -225,7 +238,15 @@ export async function searchWikipediaPageImages(query, { langs = ['en', 'pt'], m
 
         const url = normalizeWikimediaUrl(rawUrl);
         if (!/^https?:\/\//i.test(url)) continue;
-        if (WIKIMEDIA_BLOCKED_RE.test(pageTitle) || WIKIMEDIA_BLOCKED_RE.test(url)) continue;
+        let decodedUrl = url;
+        try { decodedUrl = decodeURIComponent(url); } catch { /* ignore */ }
+        const pageCats = (page?.categories || []).map((c) => c?.title || '').join(' ');
+        const safetyText = `${pageTitle} ${decodedUrl} ${pageCats}`;
+        if (UNSAFE_MEDIA_RE.test(safetyText)) {
+          console.warn(`🚫 [SafetyFirewall] Blocked unsafe Wikipedia media: ${pageTitle}`);
+          continue;
+        }
+        if (WIKIMEDIA_BLOCKED_RE.test(pageTitle) || WIKIMEDIA_BLOCKED_RE.test(decodedUrl)) continue;
 
         const width = Number(thumb?.width || orig?.width) || 0;
         const height = Number(thumb?.height || orig?.height) || 0;
@@ -271,8 +292,10 @@ export async function searchWikimediaCandidates(query, maxResults = 8, usedUrls 
       gsrnamespace: '6',
       gsrsearch: `${cleanQuery} filetype:bitmap`,
       gsrlimit: '35',
-      prop: 'imageinfo',
-      iiprop: 'url|size|mime',
+      prop: 'imageinfo|categories',
+      iiprop: 'url|size|mime|extmetadata',
+      iiextmetadatafilter: 'ImageDescription|Categories|ObjectName|Artist|Credit',
+      cllimit: '40',
       iiurlwidth: '1280',
       format: 'json',
     });
@@ -320,7 +343,26 @@ export async function searchWikimediaCandidates(query, maxResults = 8, usedUrls 
       if (!/^https?:\/\//i.test(url)) continue;
       if (isImageUsed(url, usedUrls)) continue;
 
-      if (WIKIMEDIA_BLOCKED_RE.test(title) || WIKIMEDIA_BLOCKED_RE.test(url)) continue;
+      let decodedUrl = url;
+      try { decodedUrl = decodeURIComponent(url); } catch { /* ignore */ }
+
+      const ext = info?.extmetadata || {};
+      const stripHtml = (v) => String(v || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      const extCats = stripHtml(ext?.Categories?.value || '');
+      const extDesc = stripHtml(ext?.ImageDescription?.value || '');
+      const extObj = stripHtml(ext?.ObjectName?.value || '');
+      const extArtist = stripHtml(ext?.Artist?.value || '');
+      const extCredit = stripHtml(ext?.Credit?.value || '');
+      const pageCats = (page?.categories || []).map((c) => c?.title || '').join(' ');
+      const fullSafetyMetadata = `${title} ${decodedUrl} ${pageCats} ${extCats} ${extDesc} ${extObj} ${extArtist} ${extCredit}`;
+
+      // HARD BLOCK any NSFW, nudity, sexual, body-paint, Geekography/Exey Panteleev, or graphic-violence file BEFORE Vision AI even sees it
+      if (UNSAFE_MEDIA_RE.test(fullSafetyMetadata)) {
+        console.warn(`🚫 [SafetyFirewall] Blocked unsafe Wikimedia Commons file: ${title}`);
+        continue;
+      }
+
+      if (WIKIMEDIA_BLOCKED_RE.test(title) || WIKIMEDIA_BLOCKED_RE.test(decodedUrl) || WIKIMEDIA_BLOCKED_RE.test(extDesc)) continue;
 
       const matchedWords = queryWords.filter((w) => titleNorm.includes(w));
       const searchIdx = Number(page?.index) || 99;
@@ -430,39 +472,103 @@ async function judgeImageWithVisionAI({
   openRouterKeys = [],
 }) {
   const realRule = preferReal
-    ? `\nAUTHENTICITY MANDATE (CRITICAL FOR THIS STORY):
+    ? `\nAUTHENTICITY MANDATE (FOR SAFE PHOTOS ONLY):
 - This story involves a REAL political figure/leader/official, REAL military hardware/weapon/aircraft/missile/warship, or a SPECIFIC real-world institution/location.
-- A genuine press/documentary photo showing THAT ACTUAL person, weapon system, or landmark MUST score 8-10 (even with natural press lighting, podiums, or candid framing).
+- A SAFE, clothed, broadcast-TV-compliant press/documentary photo showing THAT ACTUAL person, weapon system, or landmark MUST score 8-10.
 - A generic stock photo (random city skyline, anonymous office worker, random glowing abstract lights, generic stock soldier/model, or unrelated building) MUST score 4 or LOWER.`
-    : `\nAUTHENTICITY PREFERENCE:
-- Strongly prefer real documentary/press photography showing the actual named person, military hardware, central bank, or landmark mentioned in the headline (8-10) over generic stock scenes.`;
+    : `\nAUTHENTICITY PREFERENCE (FOR SAFE PHOTOS ONLY):
+- Strongly prefer SAFE real documentary/press photography showing the actual named person, military hardware, central bank, or landmark mentioned in the headline (8-10) over generic stock scenes.`;
 
   const sourceLine = candidateSource
     ? `\nCANDIDATE SOURCE: ${candidateSource}${candidateLabel ? ` (${String(candidateLabel).slice(0, 120)})` : ''}`
     : '';
 
-  const prompt = `You are a ruthless Senior Photo Editor at Reuters / Bloomberg choosing a high-impact news photo for a breaking-news cover and social link card.
+  const prompt = `You are a ruthless Senior Photo Editor AND Trust & Safety Moderator at Reuters / Bloomberg.
+
+STEP 1 — ZERO-TOLERANCE CONTENT SAFETY GATE (CHECK THIS FIRST BEFORE ANYTHING ELSE):
+This photo will be published on Facebook, Instagram, Threads, X, and TikTok.
+You MUST set "safe": false, "nsfw_or_suggestive": true, and "score": 1 if there is ANY trace of:
+- Nudity, partial nudity, bare chest/breasts/torso/abdomen/back/buttocks/genitals, undressed or shirtless people, body painting on bare skin, lingerie, underwear, bikini/swimwear, cleavage/suggestive/erotic/sensual/glamour/boudoir poses, fetish/bondage, or artistic/painted/sculpted nudity.
+- Graphic violence, blood, gore, corpses, dead bodies, severe injuries, self-harm, hate symbols, or illegal acts.
+ONLY set "safe": true and "nsfw_or_suggestive": false if the image is 100% G/PG broadcast-TV-safe and fully compliant with Meta/Facebook/Instagram Community Standards. When in ANY doubt, set "safe": false and "nsfw_or_suggestive": true!
 
 NEWS HEADLINE: ${headline}
 NEWS SUMMARY: ${String(summary || '').slice(0, 260)}${sourceLine}${realRule}
 
-Score the image from 1 to 10 AND locate the exact focal point of the main subject (eyes/face if a person, or center of the primary weapon/aircraft/ship/building) so both 16:9 and vertical 9:16 crops NEVER cut a face or weapon in half:
-- 9-10: Authentic, sharp editorial/documentary photo showing the EXACT real person, military weapon/aircraft/missile/ship, or real institution/landmark from THIS headline. Zero text overlays, zero watermarks.
-- 7-8: Clean, sharp photo closely matching the exact subject, tone, and scale of THIS story with a clear single focal point.
-- 5-6: Acceptable secondary real photo or clean editorial scene with minor framing/lighting drawbacks.
-- 1-4 (REJECT): Generic unrelated stock photo on a person/military story; wrong person or wrong weapon; children, kids, families, cosplay/costumes, festivals, smiling civilians or airshow/open-house crowds on military/war/attack news; computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks/maps/flags/diagrams, random birds/animals, vintage black-and-white photos, overly dark/muddy frames, blurry shots, or unrelated rooms/churches.
+STEP 2 — EDITORIAL QUALITY SCORE (1 to 10) & FOCAL POINT (only if safe=true):
+- 9-10: 100% SAFE, authentic, sharp editorial/documentary photo showing the EXACT real person, military weapon/aircraft/missile/ship, or real institution/landmark from THIS headline. Zero text overlays, zero watermarks.
+- 7-8: 100% SAFE, clean, sharp photo closely matching the exact subject, tone, and scale of THIS story with a clear single focal point.
+- 5-6: 100% SAFE acceptable secondary real photo or clean editorial scene with minor framing/lighting drawbacks.
+- 1-4 (REJECT): ANY unsafe/NSFW/nude/suggestive image; generic unrelated stock photo on a person/military story; wrong person or wrong weapon; children, kids, families, cosplay/costumes, festivals, smiling civilians or airshow/open-house crowds on military/war/attack news; computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks/maps/flags/diagrams, random birds/animals, vintage black-and-white photos, overly dark/muddy frames, blurry shots, or unrelated rooms/churches.
 
 FOCAL POINT COORDINATES (0 to 100 percent of original image):
-- focal_x: horizontal % where the main subject's face/eyes (or core weapon/object) sits (0 = far left edge, 50 = center, 100 = far right edge). Example: if a leader stands on the right third of a wide photo, set focal_x around 75-85.
+- focal_x: horizontal % where the main subject's face/eyes (or core weapon/object) sits (0 = far left edge, 50 = center, 100 = far right edge).
 - focal_y: vertical % where the face/eyes (or main subject) sits (0 = top edge, 50 = middle, 100 = bottom edge). For portraits, usually 20-35 so the head is never cropped.
 
 Return ONLY a valid JSON object:
-{"score": 7, "has_watermark": false, "focal_x": 50, "focal_y": 30, "reason": "max 12 words explaining why"}`;
+{"safe": true, "nsfw_or_suggestive": false, "has_watermark": false, "score": 7, "focal_x": 50, "focal_y": 30, "reason": "max 12 words explaining why"}`;
 
   const parseFocal = (val, fallback) => {
     const n = Number(val);
     if (!Number.isFinite(n)) return fallback;
     return Math.max(5, Math.min(95, Math.round(n)));
+  };
+
+  const buildSafetyBlock = (judge, reason = 'Blocked by Vision AI safety filter') => ({
+    safe: false,
+    nsfw: true,
+    blockedBySafety: true,
+    hasWatermark: false,
+    score: 0,
+    focalX: 50,
+    focalY: 30,
+    reason,
+    judge,
+  });
+
+  const evaluateResponseJson = (data, judge) => {
+    const choice = data?.choices?.[0];
+    const finishReason = String(choice?.finish_reason || '').toLowerCase();
+    const rawContent = String(choice?.message?.content || '');
+    if (finishReason === 'content_filter' || finishReason === 'safety') {
+      return buildSafetyBlock(judge, `Provider finish_reason=${finishReason}`);
+    }
+    try {
+      const parsed = parseJudgeJson(rawContent);
+      const isNsfw = parsed?.nsfw_or_suggestive === true || parsed?.safe === false;
+      const explicitSafe = parsed?.safe === true && parsed?.nsfw_or_suggestive === false;
+      const rawScore = Math.max(1, Math.min(10, parseInt(parsed?.score, 10) || 1));
+      if (isNsfw || !explicitSafe) {
+        return {
+          safe: false,
+          nsfw: true,
+          blockedBySafety: true,
+          hasWatermark: Boolean(parsed?.has_watermark),
+          score: 0,
+          focalX: 50,
+          focalY: 30,
+          reason: String(parsed?.reason || 'Failed strict safety gate').slice(0, 120),
+          judge,
+        };
+      }
+      return {
+        safe: true,
+        nsfw: false,
+        blockedBySafety: false,
+        hasWatermark: Boolean(parsed?.has_watermark),
+        score: rawScore,
+        focalX: parseFocal(parsed?.focal_x, 50),
+        focalY: parseFocal(parsed?.focal_y, 30),
+        reason: String(parsed?.reason || '').slice(0, 120),
+        judge,
+      };
+    } catch {
+      // If Vision AI returned a refusal text instead of JSON, treat as UNSAFE (FAIL-CLOSED!)
+      if (VISION_REFUSAL_RE.test(rawContent)) {
+        return buildSafetyBlock(judge, `Vision refusal: ${rawContent.slice(0, 80)}`);
+      }
+      return null;
+    }
   };
 
   const messages = [
@@ -489,24 +595,22 @@ Return ONLY a valid JSON object:
         body: JSON.stringify({
           model: VISION_GROQ_MODEL,
           temperature: 0.1,
-          max_tokens: 180,
+          max_tokens: 200,
           response_format: { type: 'json_object' },
           messages,
         }),
       });
       if (res.status === 429 || res.status === 401 || res.status >= 500) continue;
-      if (!res.ok) break;
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        if (VISION_REFUSAL_RE.test(errText)) {
+          return buildSafetyBlock(`Groq(${VISION_GROQ_MODEL})`, `HTTP ${res.status} safety block`);
+        }
+        break;
+      }
       const data = await res.json();
-      const parsed = parseJudgeJson(data?.choices?.[0]?.message?.content || '');
-      const score = Math.max(1, Math.min(10, parseInt(parsed?.score, 10) || 1));
-      return {
-        score,
-        hasWatermark: Boolean(parsed?.has_watermark),
-        focalX: parseFocal(parsed?.focal_x, 50),
-        focalY: parseFocal(parsed?.focal_y, 30),
-        reason: String(parsed?.reason || '').slice(0, 120),
-        judge: `Groq(${VISION_GROQ_MODEL})`,
-      };
+      const verdict = evaluateResponseJson(data, `Groq(${VISION_GROQ_MODEL})`);
+      if (verdict) return verdict;
     } catch {
       // try next key / fallback
     }
@@ -529,22 +633,20 @@ Return ONLY a valid JSON object:
           body: JSON.stringify({
             model,
             temperature: 0.1,
-            max_tokens: 180,
+            max_tokens: 200,
             messages,
           }),
         });
-        if (!res.ok) continue;
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          if ((res.status === 400 || res.status === 403 || res.status === 422) && VISION_REFUSAL_RE.test(errText)) {
+            return buildSafetyBlock(`OpenRouter(${model})`, `HTTP ${res.status} safety block`);
+          }
+          continue;
+        }
         const data = await res.json();
-        const parsed = parseJudgeJson(data?.choices?.[0]?.message?.content || '');
-        const score = Math.max(1, Math.min(10, parseInt(parsed?.score, 10) || 1));
-        return {
-          score,
-          hasWatermark: Boolean(parsed?.has_watermark),
-          focalX: parseFocal(parsed?.focal_x, 50),
-          focalY: parseFocal(parsed?.focal_y, 30),
-          reason: String(parsed?.reason || '').slice(0, 120),
-          judge: `OpenRouter(${model})`,
-        };
+        const verdict = evaluateResponseJson(data, `OpenRouter(${model})`);
+        if (verdict) return verdict;
       } catch {
         // try next vision model
       }
@@ -567,12 +669,23 @@ export async function findBestBackgroundImage({
   supabaseUrl = '',
   serviceRoleKey = '',
 }) {
-  // Load last 300 used background URLs so we avoid repeating the same photo in the feed
+  // Load last 300 used/blocked background URLs so we avoid repeating or reusing unsafe images
   const usedUrls = await loadUsedBackgroundImages({ supabaseUrl, serviceRoleKey });
   const preferReal = detectRealSubjectPriority({ headline, wikimediaQuery, subjectType });
+  const normSubjectType = String(subjectType || '').trim().toLowerCase();
 
-  const primaryWikiQ = String(wikimediaQuery || '').trim();
-  const secondaryWikiQ = String(wikimediaFallbackQuery || '').trim();
+  let primaryWikiQ = String(wikimediaQuery || '').trim();
+  let secondaryWikiQ = String(wikimediaFallbackQuery || '').trim();
+
+  // Never scrape raw Wikimedia Commons for pure abstract crypto/token names (e.g. "Zcash", "Bitcoin", "DeFi"),
+  // where uncensored artistic nudity projects ("Geekography") pollute search results.
+  if (normSubjectType === 'market_generic' || (!preferReal && ABSTRACT_CRYPTO_ONLY_RE.test(primaryWikiQ))) {
+    primaryWikiQ = '';
+  }
+  if (normSubjectType === 'market_generic' || (!preferReal && ABSTRACT_CRYPTO_ONLY_RE.test(secondaryWikiQ))) {
+    secondaryWikiQ = '';
+  }
+
   const hasDistinctFallback = secondaryWikiQ && secondaryWikiQ.toLowerCase() !== primaryWikiQ.toLowerCase();
 
   // Gather REAL documentary candidates (Wikipedia official lead photos + Wikimedia Commons) + Pexels fallback in parallel
@@ -613,21 +726,34 @@ export async function findBestBackgroundImage({
     `🔎 [Image] Pools (preferReal=${preferReal}, subjectType=${subjectType || 'auto'}): real=${realPool.length} (wikiLead=${wikiLeadPrimary.unused.length + wikiLeadSecondary.unused.length}, commons=${commonsPrimary.length + commonsSecondary.length}), rescue=${usedWikiRescue.length}, pexels=${pexelsList.length}`
   );
 
-  if (realPool.length === 0 && pexelsList.length === 0 && usedWikiRescue.length === 0) {
-    if (!pexelsApiKey && headline) {
-      const fallbackUrl = await searchWikimediaImage(extractPexelsQuery(headline));
-      if (fallbackUrl) await recordUsedBackgroundImage({ url: fallbackUrl, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-      return { url: fallbackUrl, focalX: 50, focalY: 30 };
+  // Safe Pexels-only fallback helper (FAIL-CLOSED: Pexels strictly prohibits nudity/NSFW by platform policy)
+  const getSafePexelsFallback = async (reasonLabel) => {
+    if (pexelsList.length > 0) {
+      const picked = pexelsList[0];
+      console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using moderated Pexels editorial photo: ${picked.label}`);
+      await recordUsedBackgroundImage({ url: picked.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
+      return { url: picked.url, focalX: 50, focalY: 40 };
     }
+    if (pexelsApiKey) {
+      const safeFallbacks = await searchPexelsCandidates('financial district architecture night', pexelsApiKey, 3, usedUrls);
+      if (safeFallbacks.length > 0) {
+        const picked = safeFallbacks[0];
+        console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using clean architectural Pexels photo: ${picked.label}`);
+        await recordUsedBackgroundImage({ url: picked.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
+        return { url: picked.url, focalX: 50, focalY: 40 };
+      }
+    }
+    console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; returning clean text-only dark card (zero unverified image).`);
     return { url: '', focalX: 50, focalY: 30 };
+  };
+
+  if (realPool.length === 0 && pexelsList.length === 0 && usedWikiRescue.length === 0) {
+    return await getSafePexelsFallback('No image candidates found');
   }
 
-  // If no Vision AI keys are available, pick first REAL photo before any stock photo
+  // FAIL-CLOSED: Without Vision AI safety moderation keys, NEVER publish unverified Wikimedia Commons images!
   if (groqKeys.length === 0 && openRouterKeys.length === 0) {
-    const first = realPool[0] || (preferReal ? usedWikiRescue[0] : null) || pexelsList[0] || usedWikiRescue[0];
-    console.log(`🖼️ [Image] Selected (${first.source}): ${first.label}`);
-    await recordUsedBackgroundImage({ url: first.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-    return { url: first.url, focalX: 50, focalY: 30 };
+    return await getSafePexelsFallback('Vision AI keys unavailable (refusing unverified Wikimedia)');
   }
 
   let bestReal = null;
@@ -648,25 +774,37 @@ export async function findBestBackgroundImage({
       });
 
       if (!verdict) {
+        // FAIL-CLOSED: NEVER assign a passing score to an unverified image when Vision AI is down!
         visionUnavailable = true;
-        if (!bestOverall) bestOverall = { ...cand, score: 6, focalX: 50, focalY: 30, reason: 'Vision AI unavailable' };
-        if (cand.isReal && !bestReal) bestReal = { ...cand, score: 6, focalX: 50, focalY: 30, reason: 'Vision AI unavailable' };
+        console.warn(`⚠️ [ImageJudge] Vision AI unreachable while checking ${cand.source}; aborting unverified batch (fail-closed).`);
         return null;
+      }
+
+      // ZERO-TOLERANCE SAFETY BLOCK: discard immediately, blacklist URL, and keep checking next candidate
+      if (verdict.blockedBySafety || !verdict.safe || verdict.nsfw) {
+        console.warn(
+          `🚫 [SafetyBlock] REJECTED UNSAFE IMAGE (${cand.source}, ${verdict.judge}): ${verdict.reason} | ${cand.label}`
+        );
+        await recordUsedBackgroundImage({ url: cand.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
+        continue;
       }
 
       const effectiveScore = verdict.hasWatermark ? 1 : verdict.score;
       const focalX = verdict.focalX ?? 50;
       const focalY = verdict.focalY ?? 30;
       console.log(
-        `🧐 [ImageJudge] ${cand.source} score=${effectiveScore}/10 wm=${verdict.hasWatermark} focus=(${focalX}%,${focalY}%) (${verdict.judge}): ${verdict.reason} | ${cand.label}`
+        `🧐 [ImageJudge] ${cand.source} safe=true score=${effectiveScore}/10 wm=${verdict.hasWatermark} focus=(${focalX}%,${focalY}%) (${verdict.judge}): ${verdict.reason} | ${cand.label}`
       );
 
-      const scored = { ...cand, score: effectiveScore, focalX, focalY, reason: verdict.reason };
-      if (!bestOverall || effectiveScore > bestOverall.score) bestOverall = scored;
-      if (cand.isReal && (!bestReal || effectiveScore > bestReal.score)) bestReal = scored;
+      // Only store Vision-AI-verified SAFE candidates with score >= 5
+      if (effectiveScore >= 5 && !verdict.hasWatermark) {
+        const scored = { ...cand, score: effectiveScore, focalX, focalY, reason: verdict.reason };
+        if (!bestOverall || effectiveScore > bestOverall.score) bestOverall = scored;
+        if (cand.isReal && (!bestReal || effectiveScore > bestReal.score)) bestReal = scored;
 
-      if (effectiveScore >= approvalScore && !verdict.hasWatermark) {
-        return scored;
+        if (effectiveScore >= approvalScore) {
+          return scored;
+        }
       }
     }
     return null;
@@ -676,56 +814,54 @@ export async function findBestBackgroundImage({
   const realBudget = Math.max(4, MAX_IMAGE_CANDIDATES_TO_JUDGE);
   const approvedReal = await evaluateBatch(realPool.slice(0, realBudget), MIN_IMAGE_SCORE);
   if (approvedReal) {
-    console.log(`✅ [ImageJudge] Approved REAL photo (${approvedReal.source}, ${approvedReal.score}/10, focus=${approvedReal.focalX}%,${approvedReal.focalY}%): ${approvedReal.label}`);
+    console.log(`✅ [ImageJudge] Approved SAFE REAL photo (${approvedReal.source}, ${approvedReal.score}/10, focus=${approvedReal.focalX}%,${approvedReal.focalY}%): ${approvedReal.label}`);
     await recordUsedBackgroundImage({ url: approvedReal.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
     return { url: approvedReal.url, focalX: approvedReal.focalX, focalY: approvedReal.focalY };
   }
 
-  // If a real documentary photo scored >= 6 on a real-subject story (politician/military/landmark), keep the REAL photo instead of switching to generic Pexels stock!
+  // If a Vision-AI-verified SAFE real photo scored >= 6 on a real-subject story (politician/military/landmark), keep it over stock!
   if (preferReal && bestReal && bestReal.score >= 6) {
-    console.log(`✅ [ImageJudge] Keeping authentic REAL photo over stock (${bestReal.source}, ${bestReal.score}/10, focus=${bestReal.focalX}%,${bestReal.focalY}%): ${bestReal.label}`);
+    console.log(`✅ [ImageJudge] Keeping verified SAFE REAL photo over stock (${bestReal.source}, ${bestReal.score}/10, focus=${bestReal.focalX}%,${bestReal.focalY}%): ${bestReal.label}`);
     await recordUsedBackgroundImage({ url: bestReal.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
     return { url: bestReal.url, focalX: bestReal.focalX, focalY: bestReal.focalY };
   }
 
-  // Phase 2: Rare-figure rescue — if a specific politician/weapon only has 1 official Wikipedia photo and it was already used earlier, prefer that verified REAL portrait over fake stock!
+  // Phase 2: Rare-figure rescue — if a specific politician/weapon only has 1 official Wikipedia photo and it was already used earlier, re-verify it with Vision AI
   if (!visionUnavailable && preferReal && usedWikiRescue.length > 0 && (!bestReal || bestReal.score < 6)) {
     const rescued = await evaluateBatch(usedWikiRescue.slice(0, 2), MIN_IMAGE_SCORE);
     if (rescued) {
-      console.log(`✅ [ImageJudge] Rescued verified Wikipedia official photo (${rescued.source}, ${rescued.score}/10): ${rescued.label}`);
+      console.log(`✅ [ImageJudge] Rescued verified SAFE Wikipedia photo (${rescued.source}, ${rescued.score}/10): ${rescued.label}`);
       await recordUsedBackgroundImage({ url: rescued.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
       return { url: rescued.url, focalX: rescued.focalX, focalY: rescued.focalY };
     }
   }
 
-  // Phase 3: Evaluate Pexels stock ONLY if no real documentary photo qualified (e.g. abstract macro/crypto charts or failed real candidates)
+  // Phase 3: Evaluate Pexels stock if no real documentary photo qualified
   if (!visionUnavailable && pexelsList.length > 0) {
     const approvedStock = await evaluateBatch(pexelsList.slice(0, 4), MIN_IMAGE_SCORE);
     if (approvedStock) {
-      // Never let a mediocre stock photo override a solid real photo on a real-subject story
       if (preferReal && bestReal && bestReal.score >= 6) {
-        console.log(`✅ [ImageJudge] Preferring REAL photo (${bestReal.source}, ${bestReal.score}/10) over stock: ${bestReal.label}`);
+        console.log(`✅ [ImageJudge] Preferring SAFE REAL photo (${bestReal.source}, ${bestReal.score}/10) over stock: ${bestReal.label}`);
         await recordUsedBackgroundImage({ url: bestReal.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
         return { url: bestReal.url, focalX: bestReal.focalX, focalY: bestReal.focalY };
       }
-      console.log(`✅ [ImageJudge] Approved fallback (${approvedStock.source}, ${approvedStock.score}/10, focus=${approvedStock.focalX}%,${approvedStock.focalY}%): ${approvedStock.label}`);
+      console.log(`✅ [ImageJudge] Approved SAFE fallback (${approvedStock.source}, ${approvedStock.score}/10, focus=${approvedStock.focalX}%,${approvedStock.focalY}%): ${approvedStock.label}`);
       await recordUsedBackgroundImage({ url: approvedStock.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
       return { url: approvedStock.url, focalX: approvedStock.focalX, focalY: approvedStock.focalY };
     }
   }
 
-  let chosen = (preferReal && bestReal && bestReal.score >= 5) ? bestReal : (bestOverall || realPool[0] || pexelsList[0] || usedWikiRescue[0]);
-  // Never publish a Vision-AI-rejected low-score photo (score <= 4); swap to clean editorial fallback
-  if (chosen && typeof chosen.score === 'number' && chosen.score <= 4 && pexelsApiKey) {
-    console.warn(`⚠️ [ImageJudge] Best candidate scored ${chosen.score}/10 ("${chosen.label}"); fetching clean editorial Pexels fallback...`);
-    const safeFallbacks = await searchPexelsCandidates('government capitol financial skyline night', pexelsApiKey, 3, usedUrls);
-    if (safeFallbacks.length > 0) {
-      chosen = { ...safeFallbacks[0], score: 6, focalX: 50, focalY: 40 };
-    }
+  // FAIL-CLOSED FINAL SELECTION: ONLY pick a Vision-AI-verified SAFE photo (bestReal / bestOverall). NEVER fall back to unverified realPool[0]!
+  const chosen = (preferReal && bestReal && bestReal.score >= 5) ? bestReal : bestOverall;
+  if (!chosen || chosen.score < 5) {
+    return await getSafePexelsFallback(
+      visionUnavailable ? 'Vision AI unavailable across providers' : 'All candidates rejected by safety/quality judge'
+    );
   }
+
   const finalFocalX = chosen.focalX ?? 50;
   const finalFocalY = chosen.focalY ?? 30;
-  console.log(`🖼️ [ImageJudge] Picked best (${chosen.source}, ${chosen.score || '?'}/10, focus=${finalFocalX}%,${finalFocalY}%): ${chosen.label}`);
+  console.log(`🖼️ [ImageJudge] Picked best SAFE photo (${chosen.source}, ${chosen.score}/10, focus=${finalFocalX}%,${finalFocalY}%): ${chosen.label}`);
   await recordUsedBackgroundImage({ url: chosen.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
   return { url: chosen.url, focalX: finalFocalX, focalY: finalFocalY };
 }
