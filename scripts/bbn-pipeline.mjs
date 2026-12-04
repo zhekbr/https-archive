@@ -12,6 +12,7 @@ import {
   createImageRenderer,
   renderPngToReelMp4,
   uploadImageToSupabase,
+  deleteImageFromSupabase,
 } from './generate-image.mjs';
 import {
   getPostPulseAccessToken,
@@ -833,9 +834,20 @@ async function supabaseRequest(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function getRecentSupabaseRecords(table) {
+async function getSupabaseTableColumns(table) {
   try {
-    const rows = await supabaseRequest(`${table}?order=created_at.desc&limit=500&select=*`);
+    const rows = await supabaseRequest(`${table}?order=created_at.desc&limit=1&select=*`);
+    const sample = Array.isArray(rows) ? rows[0] : null;
+    return new Set(sample ? Object.keys(sample).filter((c) => c !== 'id' && c !== 'created_at') : []);
+  } catch (err) {
+    console.warn(`[Supabase] Could not detect schema for ${table}: ${err.message}`);
+    return new Set();
+  }
+}
+
+async function getRecentSupabaseRecords(table, limit = 250, select = 'headline,link,created_at') {
+  try {
+    const rows = await supabaseRequest(`${table}?order=created_at.desc&limit=${limit}&select=${encodeURIComponent(select)}`);
     return Array.isArray(rows) ? rows : [];
   } catch (err) {
     console.warn(`[Supabase] Could not read ${table}: ${err.message}`);
@@ -1044,8 +1056,8 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
   }
 
   const [recentEn, recentPt] = await Promise.all([
-    getRecentSupabaseRecords('articles', 200),
-    getRecentSupabaseRecords('artigos', 200),
+    getRecentSupabaseRecords('articles', 200, 'id,headline,summary,hook,tag,created_at'),
+    getRecentSupabaseRecords('artigos', 200, 'id,headline,created_at'),
   ]);
 
   const enRow = recentEn.find((r) => toSlug(r.headline || r.title || '') === targetSlug || String(r.slug || '').toLowerCase() === targetSlug);
@@ -1097,8 +1109,8 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
     const words = enHeadline.replace(/[^a-zA-Z0-9$%.\s-]/g, ' ').trim().split(/\s+/).slice(0, 7);
     const cardTitle = words.join(' ').toUpperCase();
 
-    // 1. Upload fresh 1080x1080 PNG
-    const { buffer, filename } = await imageRenderer.render({
+    // 1. Upload fresh compact 1080x1080 JPEG (~8x smaller than PNG)
+    const { buffer, filename, contentType } = await imageRenderer.render({
       title: cardTitle,
       subline: 'bbnews.cc',
       imgUrl: bgUrl,
@@ -1106,15 +1118,16 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
       height: 1080,
       focalX,
       focalY,
+      format: 'jpeg',
     });
     const imgPostUrl = await uploadImageToSupabase({
       buffer,
       filename,
       supabaseUrl: SUPABASE_URL,
       serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
-      contentType: 'image/png',
+      contentType: contentType || 'image/jpeg',
     });
-    console.log(`🖼️ [Repost] Uploaded 1080x1080 PNG: ${filename}`);
+    console.log(`🖼️ [Repost] Uploaded 1080x1080 JPEG: ${filename}`);
 
     // 2. Overwrite clean 1200x630 OG JPEG (`og/<slug>.jpg` for EN and PT)
     if (typeof imageRenderer.renderCleanOg === 'function') {
@@ -1146,8 +1159,9 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
       }
     }
 
-    // 3. Render & upload 1080x1920 9:16 MP4 Reel
+    // 3. Render & upload temporary 1080x1920 9:16 MP4 Reel (auto-deleted after PostPulse imports it)
     let reelVideoUrl = '';
+    let reelStorageFilename = '';
     try {
       const { buffer: vertPng } = await imageRenderer.render({
         title: cardTitle,
@@ -1162,14 +1176,15 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
         pngBuffer: vertPng,
         durationSec: 7,
       });
+      reelStorageFilename = `reels/${mp4Name}`;
       reelVideoUrl = await uploadImageToSupabase({
         buffer: mp4Buf,
-        filename: `reels/${mp4Name}`,
+        filename: reelStorageFilename,
         supabaseUrl: SUPABASE_URL,
         serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
         contentType: 'video/mp4',
       });
-      console.log(`🎬 [Repost] Uploaded 1080x1920 MP4 Reel: reels/${mp4Name}`);
+      console.log(`🎬 [Repost] Uploaded 1080x1920 MP4 Reel: ${reelStorageFilename}`);
     } catch (reelErr) {
       console.warn(`⚠️ [Repost] Reel MP4 failed: ${reelErr.message}`);
     }
@@ -1214,6 +1229,13 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
         serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
       });
       console.log(`📱 [Repost] Scheduled across (${(ppRes.publishedChannels || []).join(', ')}): ${enHeadline}`);
+      if (reelStorageFilename) {
+        await deleteImageFromSupabase({
+          filename: reelStorageFilename,
+          supabaseUrl: SUPABASE_URL,
+          serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+        });
+      }
     }
   } finally {
     await imageRenderer.close();
@@ -1280,14 +1302,12 @@ async function main() {
     throw new Error('At least one of GROQ_API_KEYS or OPENROUTER_API_KEY is required');
   }
 
-  // 3. Load recent records from Supabase for deduplication & schema discovery
-  const [recentEn, recentPt] = await Promise.all([
-    getRecentSupabaseRecords('articles'),
-    getRecentSupabaseRecords('artigos'),
+  // 3. Lightweight schema discovery (1 row each) + deduplication query (~38 KB instead of 6.2 MB per cron run!)
+  const [enCols, ptCols, recentEn] = await Promise.all([
+    getSupabaseTableColumns('articles'),
+    getSupabaseTableColumns('artigos'),
+    getRecentSupabaseRecords('articles', 250, 'headline,link,created_at'),
   ]);
-
-  const enCols = new Set(recentEn[0] ? Object.keys(recentEn[0]).filter((c) => c !== 'id' && c !== 'created_at') : []);
-  const ptCols = new Set(recentPt[0] ? Object.keys(recentPt[0]).filter((c) => c !== 'id' && c !== 'created_at') : []);
 
   const existingLinks = new Set();
   const existingTitles = new Set();
@@ -1440,9 +1460,10 @@ async function main() {
         const ptSlug = toSlug(cleanPtHeadline);
         const enArticleUrl = enSlug ? `https://bbnews.cc/en/news/${enSlug}` : '';
 
-        // 7. Generate 1080x1080 PNG card + 1200x630 clean OG JPEG + 1080x1920 9:16 MP4 Reel & upload to Supabase Storage
+        // 7. Generate compact 1080x1080 JPEG card + 1200x630 clean OG JPEG + temporary 1080x1920 MP4 Reel
         let imgPostUrl = '';
         let reelVideoUrl = '';
+        let reelStorageFilename = '';
         if (imageRenderer) {
           try {
             const bgPick = await findBestBackgroundImage({
@@ -1466,8 +1487,8 @@ async function main() {
               .replace(/\.+$/, '')
               .trim();
 
-            // 7a. Square 1080x1080 PNG (X, Facebook, Supabase img_post)
-            const { buffer, filename } = await imageRenderer.render({
+            // 7a. Square 1080x1080 JPEG (~8x smaller than PNG -> saves Supabase Storage & Egress)
+            const { buffer, filename, contentType } = await imageRenderer.render({
               title: cardTitle,
               subline: 'bbnews.cc',
               imgUrl: bgUrl,
@@ -1475,15 +1496,16 @@ async function main() {
               height: 1080,
               focalX,
               focalY,
+              format: 'jpeg',
             });
             imgPostUrl = await uploadImageToSupabase({
               buffer,
               filename,
               supabaseUrl: SUPABASE_URL,
               serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
-              contentType: 'image/png',
+              contentType: contentType || 'image/jpeg',
             });
-            console.log(`🖼️ [Image] Uploaded 1080x1080 PNG to Supabase Storage: ${filename}`);
+            console.log(`🖼️ [Image] Uploaded 1080x1080 JPEG to Supabase Storage: ${filename}`);
 
             // 7a-OG. Clean 1200x630 horizontal OG JPEG (zero text overlay, Vision-AI centered) for Threads / X / WhatsApp link cards
             if (bgUrl && enSlug && typeof imageRenderer.renderCleanOg === 'function') {
@@ -1519,7 +1541,7 @@ async function main() {
               }
             }
 
-            // 7b. Vertical 1080x1920 9:16 MP4 Reel (Instagram Reels + TikTok)
+            // 7b. Temporary vertical 1080x1920 9:16 MP4 Reel (auto-deleted right after PostPulse imports to its own S3)
             if (postPulseToken) {
               try {
                 const { buffer: vertPng } = await imageRenderer.render({
@@ -1535,16 +1557,17 @@ async function main() {
                   pngBuffer: vertPng,
                   durationSec: 7,
                 });
+                reelStorageFilename = `reels/${mp4Name}`;
                 reelVideoUrl = await uploadImageToSupabase({
                   buffer: mp4Buf,
-                  filename: `reels/${mp4Name}`,
+                  filename: reelStorageFilename,
                   supabaseUrl: SUPABASE_URL,
                   serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
                   contentType: 'video/mp4',
                 });
-                console.log(`🎬 [Reel] Uploaded 1080x1920 MP4 Reel to Supabase Storage: reels/${mp4Name}`);
+                console.log(`🎬 [Reel] Uploaded 1080x1920 MP4 Reel to Supabase Storage: ${reelStorageFilename}`);
               } catch (reelErr) {
-                console.warn(`⚠️ [Reel] MP4 generation failed (Instagram/TikTok will use PNG): ${reelErr.message}`);
+                console.warn(`⚠️ [Reel] MP4 generation failed (Instagram/TikTok will use JPEG): ${reelErr.message}`);
               }
             }
           } catch (imgErr) {
@@ -1647,6 +1670,15 @@ async function main() {
             console.log(`📱 [PostPulse] Scheduled (${postedChannels.join(', ')}): ${cleanEnHeadline.slice(0, 60)}`);
           } catch (ppErr) {
             console.warn(`⚠️ [PostPulse] Failed for "${cleanEnHeadline}": ${ppErr.message}`);
+          } finally {
+            // PostPulse copies media to its own S3 during import — delete temporary MP4 from Supabase Storage immediately
+            if (reelStorageFilename) {
+              await deleteImageFromSupabase({
+                filename: reelStorageFilename,
+                supabaseUrl: SUPABASE_URL,
+                serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY,
+              });
+            }
           }
         }
 

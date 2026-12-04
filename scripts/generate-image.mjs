@@ -896,7 +896,7 @@ export async function createImageRenderer() {
   });
 
   return {
-    async render({ title, subline = 'bbnews.cc', imgUrl, width = 1080, height = 1080, focalX = 50, focalY = 30 }) {
+    async render({ title, subline = 'bbnews.cc', imgUrl, width = 1080, height = 1080, focalX = 50, focalY = 30, format = 'png' }) {
       const page = await browser.newPage();
       try {
         await page.setViewport({ width, height, deviceScaleFactor: 1 });
@@ -906,11 +906,13 @@ export async function createImageRenderer() {
         await page.waitForFunction(() => window.__BBN_READY__ === true, { timeout: 10000 });
         const canvasEl = await page.$('.canvas');
         if (!canvasEl) throw new Error('Element .canvas not found');
-        const buffer = await canvasEl.screenshot({ type: 'png' });
+        const isJpeg = format === 'jpeg' || format === 'jpg';
+        const buffer = await canvasEl.screenshot(isJpeg ? { type: 'jpeg', quality: 88 } : { type: 'png' });
         const hash = crypto.randomBytes(8).toString('hex');
         const suffix = height > width ? 'reel' : 'post';
-        const filename = `bbn-${suffix}-${Date.now()}-${hash}.png`;
-        return { buffer, filename };
+        const ext = isJpeg ? 'jpg' : 'png';
+        const filename = `bbn-${suffix}-${Date.now()}-${hash}.${ext}`;
+        return { buffer, filename, contentType: isJpeg ? 'image/jpeg' : 'image/png' };
       } finally {
         await page.close();
       }
@@ -1012,4 +1014,32 @@ export async function uploadImageToSupabase({
     throw new Error(`Supabase Storage upload failed (HTTP ${res.status}): ${errText}`);
   }
   return `${cleanUrl}/storage/v1/object/public/${bucket}/${filename}`;
+}
+
+export async function deleteImageFromSupabase({
+  filename,
+  supabaseUrl,
+  serviceRoleKey,
+  bucket = 'img_post',
+}) {
+  if (!filename || !supabaseUrl || !serviceRoleKey) return;
+  try {
+    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${cleanUrl}/storage/v1/object/${bucket}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        'apikey': serviceRoleKey,
+        'Authorization': `Bearer ${serviceRoleKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prefixes: [filename] }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`[Storage] Could not delete temporary file ${filename} (HTTP ${res.status}): ${errText.slice(0, 120)}`);
+    }
+  } catch (err) {
+    console.warn(`[Storage] Cleanup failed for ${filename}: ${err.message}`);
+  }
 }
