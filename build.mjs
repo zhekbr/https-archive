@@ -1996,13 +1996,15 @@ map $http_accept_language $preferred_lang {
 `;
   writeFileSync(join(DIST_DIR, '_headers'), cfHeaders, 'utf-8');
 
-  // Cloudflare Pages _redirects: 200 rewrites ONLY run when no static pre-rendered file exists
-  const cfRedirects = `/en/news/* /en/index.html 200
-/pt/news/* /pt/index.html 200
-/en/tag/* /en/index.html 200
-/pt/tag/* /pt/index.html 200
-/en/region/* /en/index.html 200
-/pt/regiao/* /pt/index.html 200
+  // Cloudflare Pages / Workers Static Assets _redirects:
+  // Use clean directory targets (/en/, /pt/) without `/index.html` so Cloudflare never flags a `.html`/`/index` strip loop.
+  // 200 rewrites ONLY run when no static pre-rendered file exists at that path.
+  const cfRedirects = `/en/news/* /en/ 200
+/pt/news/* /pt/ 200
+/en/tag/* /en/ 200
+/pt/tag/* /pt/ 200
+/en/region/* /en/ 200
+/pt/regiao/* /pt/ 200
 /news/* /en/news/:splat 301
 /archive /en/archive 301
 /privacy /en/privacy 301
