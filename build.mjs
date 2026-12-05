@@ -41,7 +41,7 @@ const CONFIG = {
   defaultOgImage: '/assets/og-default.png',
   homepageRetentionHours: 48, // 2 days — homepage feed display limit
   supabaseUrl: process.env.SUPABASE_URL || 'https://thyibhsuhpxqexjvprct.supabase.co',
-  supabaseKey: process.env.SUPABASE_ANON_KEY,
+  supabaseKey: process.env.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRoeWliaHN1aHB4cWV4anZwcmN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA1OTQ5MjAsImV4cCI6MjA5NjE3MDkyMH0._KQeNO86_wm4yzXEf_2T6GVNFazWdWl0n25Oq1jZtOI',
   supabaseTable: 'articles',
   supabaseLimit: 500
 };
@@ -1975,6 +1975,40 @@ map $http_accept_language $preferred_lang {
 `;
   writeFileSync(join(DIST_DIR, 'nginx.conf.example'), nginxSnippet, 'utf-8');
   console.log('⚙️  Generated nginx.conf.example (Nginx reverse-proxy language mapping)');
+
+  // 11. Cloudflare Pages _headers & _redirects (mirrors render.yaml security headers + SPA fallbacks)
+  const cfHeaders = `/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://www.clarity.ms https://*.clarity.ms; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https://*.supabase.co https://api.coinbase.com https://api.kraken.com https://api.binance.com https://www.google-analytics.com https://region1.google-analytics.com https://www.clarity.ms https://*.clarity.ms; frame-ancestors 'none'; base-uri 'self'; object-src 'none'
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/*.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+`;
+  writeFileSync(join(DIST_DIR, '_headers'), cfHeaders, 'utf-8');
+
+  // Cloudflare Pages _redirects: 200 rewrites ONLY run when no static pre-rendered file exists
+  const cfRedirects = `/en/news/* /en/index.html 200
+/pt/news/* /pt/index.html 200
+/en/tag/* /en/index.html 200
+/pt/tag/* /pt/index.html 200
+/en/region/* /en/index.html 200
+/pt/regiao/* /pt/index.html 200
+/news/* /en/news/:splat 301
+/archive /en/archive 301
+/privacy /en/privacy 301
+`;
+  writeFileSync(join(DIST_DIR, '_redirects'), cfRedirects, 'utf-8');
+  console.log('☁️  Generated dist/_headers & dist/_redirects (Cloudflare Pages ready)');
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
   console.log('');
