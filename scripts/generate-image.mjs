@@ -82,21 +82,34 @@ function isImageUsed(url, usedSet) {
   return usedSet.has(url) || (key && usedSet.has(key));
 }
 
+const BBN_API_URL = (process.env.BBN_API_URL || 'https://bbnews.cc').replace(/\/+$/, '');
+const BBN_ADMIN_SECRET = (process.env.BBN_ADMIN_SECRET || '').trim();
+
 async function loadUsedBackgroundImages({ supabaseUrl, serviceRoleKey }) {
   const used = new Set(sessionUsedImages);
-  if (!supabaseUrl || !serviceRoleKey) return used;
   try {
-    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
-    const res = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.used_bg_images&select=access_token`, {
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        'apikey': serviceRoleKey,
-        'Authorization': `Bearer ${serviceRoleKey}`,
-      },
-    });
-    if (!res.ok) return used;
-    const rows = await res.json();
-    const raw = rows?.[0]?.access_token;
+    let raw = '';
+    if (BBN_ADMIN_SECRET) {
+      const res = await fetch(`${BBN_API_URL}/api/admin/tokens/used_bg_images`, {
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Authorization': `Bearer ${BBN_ADMIN_SECRET}` },
+      });
+      if (!res.ok) return used;
+      const row = await res.json();
+      raw = row?.access_token || '';
+    } else if (supabaseUrl && serviceRoleKey) {
+      const cleanUrl = supabaseUrl.replace(/\/+$/, '');
+      const res = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.used_bg_images&select=access_token`, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'apikey': serviceRoleKey,
+          'Authorization': `Bearer ${serviceRoleKey}`,
+        },
+      });
+      if (!res.ok) return used;
+      const rows = await res.json();
+      raw = rows?.[0]?.access_token || '';
+    }
     if (!raw) return used;
     const arr = JSON.parse(raw);
     if (Array.isArray(arr)) {
@@ -122,10 +135,22 @@ async function recordUsedBackgroundImage({ url, usedSet, supabaseUrl, serviceRol
     sessionUsedImages.add(key);
     usedSet.add(key);
   }
-  if (!supabaseUrl || !serviceRoleKey) return;
   try {
-    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     const pruned = Array.from(usedSet).slice(-300);
+    if (BBN_ADMIN_SECRET) {
+      await fetch(`${BBN_API_URL}/api/admin/tokens/used_bg_images`, {
+        method: 'PUT',
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ access_token: JSON.stringify(pruned) }),
+      });
+      return;
+    }
+    if (!supabaseUrl || !serviceRoleKey) return;
+    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     await fetch(`${cleanUrl}/rest/v1/system_tokens?on_conflict=service`, {
       method: 'POST',
       signal: AbortSignal.timeout(10000),
@@ -996,6 +1021,26 @@ export async function uploadImageToSupabase({
   bucket = 'img_post',
   contentType = 'image/png',
 }) {
+  // Primary: Cloudflare Workers KV via BBN Edge Worker (`bbnews.cc/api/admin/media/...`) — 100% free, zero egress!
+  if (BBN_ADMIN_SECRET) {
+    const uploadUrl = `${BBN_API_URL}/api/admin/media/${filename.split('/').map(encodeURIComponent).join('/')}`;
+    const res = await fetch(uploadUrl, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+        'Content-Type': contentType,
+      },
+      body: buffer,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Cloudflare KV media upload failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+    }
+    const data = await res.json();
+    return data.url;
+  }
+
   const cleanUrl = supabaseUrl.replace(/\/+$/, '');
   const uploadUrl = `${cleanUrl}/storage/v1/object/${bucket}/${filename}`;
   const res = await fetch(uploadUrl, {
@@ -1022,8 +1067,18 @@ export async function deleteImageFromSupabase({
   serviceRoleKey,
   bucket = 'img_post',
 }) {
-  if (!filename || !supabaseUrl || !serviceRoleKey) return;
+  if (!filename) return;
   try {
+    if (BBN_ADMIN_SECRET) {
+      const delUrl = `${BBN_API_URL}/api/admin/media/${filename.split('/').map(encodeURIComponent).join('/')}`;
+      await fetch(delUrl, {
+        method: 'DELETE',
+        signal: AbortSignal.timeout(15000),
+        headers: { 'Authorization': `Bearer ${BBN_ADMIN_SECRET}` },
+      });
+      return;
+    }
+    if (!supabaseUrl || !serviceRoleKey) return;
     const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     const res = await fetch(`${cleanUrl}/storage/v1/object/${bucket}`, {
       method: 'DELETE',

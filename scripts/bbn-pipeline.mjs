@@ -68,6 +68,8 @@ const OPENROUTER_PAID_MODELS = [
 ];
 const OPENROUTER_PAID_INTERVAL_MINUTES = parseInt(process.env.OPENROUTER_PAID_INTERVAL_MINUTES || '180', 10); // 3 hours
 
+const BBN_API_URL = (process.env.BBN_API_URL || 'https://bbnews.cc').replace(/\/+$/, '');
+const BBN_ADMIN_SECRET = (process.env.BBN_ADMIN_SECRET || '').trim();
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const JINA_KEYS = [process.env.JINA_API_KEY, process.env.JINA_API_KEY2, ...(process.env.JINA_API_KEYS || '').split(/[\s,;]+/)]
@@ -651,10 +653,20 @@ async function callOpenRouterJSON(prompt, systemPrompt, maxTokens = 4096, modelL
   throw lastError || new Error('All OpenRouter models/keys failed or in cooldown');
 }
 
-// Track last paid OpenRouter article timestamp in private Supabase `system_tokens`
+// Track last paid OpenRouter article timestamp in Cloudflare D1 `system_tokens` (or legacy Supabase)
 async function getLastPaidOpenRouterTs() {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
   try {
+    if (BBN_ADMIN_SECRET) {
+      const res = await fetch(`${BBN_API_URL}/api/admin/tokens/openrouter_paid_limit`, {
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Authorization': `Bearer ${BBN_ADMIN_SECRET}` },
+      });
+      if (!res.ok) return 0;
+      const row = await res.json();
+      const ts = Number(row?.access_token || 0);
+      return Number.isFinite(ts) ? ts : 0;
+    }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return 0;
     const res = await fetch(`${SUPABASE_URL}/rest/v1/system_tokens?service=eq.openrouter_paid_limit&select=access_token`, {
       signal: AbortSignal.timeout(10000),
       headers: {
@@ -672,8 +684,20 @@ async function getLastPaidOpenRouterTs() {
 }
 
 async function saveLastPaidOpenRouterTs(ts) {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
   try {
+    if (BBN_ADMIN_SECRET) {
+      await fetch(`${BBN_API_URL}/api/admin/tokens/openrouter_paid_limit`, {
+        method: 'PUT',
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ access_token: String(ts) }),
+      });
+      return;
+    }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
     await fetch(`${SUPABASE_URL}/rest/v1/system_tokens?on_conflict=service`, {
       method: 'POST',
       signal: AbortSignal.timeout(10000),
@@ -834,7 +858,33 @@ async function supabaseRequest(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
+async function bbnAdminRequest(path, options = {}) {
+  const res = await fetch(`${BBN_API_URL}${path}`, {
+    ...options,
+    signal: AbortSignal.timeout(25000),
+    headers: {
+      'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`BBN D1 API ${options.method || 'GET'} ${path} -> HTTP ${res.status}: ${text.slice(0, 200)}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
 async function getSupabaseTableColumns(table) {
+  if (BBN_ADMIN_SECRET) {
+    // Fixed schema in Cloudflare D1 (`d1-schema.sql`)
+    return new Set([
+      'headline', 'hook', 'summary', 'article_lead', 'data_figures', 'scenario',
+      'quote_text', 'insight', 'market_reaction', 'content', 'tag', 'link',
+      'USE_LINK', 'img_post', 'slug', 'time',
+    ]);
+  }
   try {
     const rows = await supabaseRequest(`${table}?order=created_at.desc&limit=1&select=*`);
     const sample = Array.isArray(rows) ? rows[0] : null;
@@ -846,6 +896,17 @@ async function getSupabaseTableColumns(table) {
 }
 
 async function getRecentSupabaseRecords(table, limit = 250, select = 'headline,link,created_at') {
+  if (BBN_ADMIN_SECRET) {
+    try {
+      const lang = table === 'artigos' ? 'pt' : 'en';
+      const fields = select.includes('summary') ? 'full' : 'dedupe';
+      const rows = await bbnAdminRequest(`/api/admin/recent?lang=${lang}&limit=${limit}&fields=${fields}`);
+      return Array.isArray(rows) ? rows : [];
+    } catch (err) {
+      console.warn(`[D1] Could not read ${table}: ${err.message}`);
+      return [];
+    }
+  }
   try {
     const rows = await supabaseRequest(`${table}?order=created_at.desc&limit=${limit}&select=${encodeURIComponent(select)}`);
     return Array.isArray(rows) ? rows : [];
@@ -1051,8 +1112,8 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
   if (!targetSlug) return false;
   console.log(`🔁 [Repost] Starting targeted image refresh + social repost for slug="${targetSlug}" (photoQuery="${rawPhotoQuery || 'auto'}")`);
 
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for repost mode');
+  if (!BBN_ADMIN_SECRET && (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY)) {
+    throw new Error('BBN_ADMIN_SECRET (or SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY) is required for repost mode');
   }
 
   const [recentEn, recentPt] = await Promise.all([
@@ -1189,21 +1250,35 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
       console.warn(`⚠️ [Repost] Reel MP4 failed: ${reelErr.message}`);
     }
 
-    // 4. Update `articles.img_post` (and `artigos.img_post` if present) in Supabase
+    // 4. Update `articles.img_post` (and `artigos.img_post` if present) in Cloudflare D1 or Supabase
     if (enRow.id && imgPostUrl) {
-      await supabaseRequest(`articles?id=eq.${enRow.id}`, {
-        method: 'PATCH',
-        headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ img_post: imgPostUrl }),
-      });
+      if (BBN_ADMIN_SECRET) {
+        await bbnAdminRequest('/api/admin/articles', {
+          method: 'PATCH',
+          body: JSON.stringify({ lang: 'en', id: enRow.id, img_post: imgPostUrl }),
+        });
+      } else {
+        await supabaseRequest(`articles?id=eq.${enRow.id}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ img_post: imgPostUrl }),
+        });
+      }
       console.log(`✅ [Repost] Updated articles.img_post for id=${enRow.id}`);
     }
-    if (ptRow?.id && imgPostUrl && Object.prototype.hasOwnProperty.call(ptRow, 'img_post')) {
-      await supabaseRequest(`artigos?id=eq.${ptRow.id}`, {
-        method: 'PATCH',
-        headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ img_post: imgPostUrl }),
-      });
+    if (ptRow?.id && imgPostUrl && (BBN_ADMIN_SECRET || Object.prototype.hasOwnProperty.call(ptRow, 'img_post'))) {
+      if (BBN_ADMIN_SECRET) {
+        await bbnAdminRequest('/api/admin/articles', {
+          method: 'PATCH',
+          body: JSON.stringify({ lang: 'pt', id: ptRow.id, img_post: imgPostUrl }),
+        });
+      } else {
+        await supabaseRequest(`artigos?id=eq.${ptRow.id}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ img_post: imgPostUrl }),
+        });
+      }
       console.log(`✅ [Repost] Updated artigos.img_post for id=${ptRow.id}`);
     }
 
@@ -1243,8 +1318,86 @@ async function runRepostBySlug(rawSlug, rawPhotoQuery) {
   return true;
 }
 
+// ── One-Click Migration: Supabase -> Cloudflare D1 (`bbnews-cc`) ───────────
+async function runMigrateFromSupabaseToD1() {
+  if (!BBN_ADMIN_SECRET) throw new Error('BBN_ADMIN_SECRET is required to import into Cloudflare D1');
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required to read legacy Supabase');
+
+  console.log('🚚 [Migrate] Starting full Supabase -> Cloudflare D1 migration...');
+
+  const migrateTable = async (table, lang) => {
+    let offset = 0;
+    const pageSize = 200;
+    let total = 0;
+    while (true) {
+      const rows = await supabaseRequest(`${table}?order=id.asc&limit=${pageSize}&offset=${offset}&select=*`);
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      for (let i = 0; i < rows.length; i += 40) {
+        const chunk = rows.slice(i, i + 40);
+        await bbnAdminRequest('/api/admin/articles', {
+          method: 'POST',
+          body: JSON.stringify({ lang, articles: chunk }),
+        });
+        total += chunk.length;
+      }
+      console.log(`  📦 [Migrate:${table}] Imported ${total} rows so far...`);
+      if (rows.length < pageSize) break;
+      offset += pageSize;
+    }
+    console.log(`✅ [Migrate:${table}] Finished (${total} total rows imported into D1)`);
+    return total;
+  };
+
+  await migrateTable('articles', 'en');
+  await migrateTable('artigos', 'pt');
+
+  // Migrate system_tokens (including rotated PostPulse OAuth token + rate limits + used_bg_images)
+  try {
+    const tokens = await supabaseRequest('system_tokens?select=*');
+    if (Array.isArray(tokens)) {
+      for (const t of tokens) {
+        if (!t?.service) continue;
+        await bbnAdminRequest(`/api/admin/tokens/${encodeURIComponent(t.service)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            access_token: t.access_token || '',
+            refresh_token: t.refresh_token || '',
+            expires_at: t.expires_at || '',
+          }),
+        });
+      }
+      console.log(`✅ [Migrate:system_tokens] Imported ${tokens.length} token/state rows into D1`);
+    }
+  } catch (err) {
+    console.warn(`⚠️ [Migrate:system_tokens] Skipped: ${err.message}`);
+  }
+
+  // Migrate article_feedback votes
+  try {
+    const votes = await supabaseRequest('article_feedback?limit=5000&select=*');
+    if (Array.isArray(votes) && votes.length > 0) {
+      for (let i = 0; i < votes.length; i += 50) {
+        await bbnAdminRequest('/api/admin/feedback-import', {
+          method: 'POST',
+          body: JSON.stringify({ rows: votes.slice(i, i + 50) }),
+        });
+      }
+      console.log(`✅ [Migrate:article_feedback] Imported ${votes.length} feedback rows into D1`);
+    }
+  } catch (err) {
+    console.warn(`⚠️ [Migrate:article_feedback] Skipped: ${err.message}`);
+  }
+
+  console.log('🎉 [Migrate] Full Supabase -> Cloudflare D1 migration completed!');
+}
+
 // ── Main ────────────────────────────────────────────────────
 async function main() {
+  if (process.env.MIGRATE_FROM_SUPABASE === 'true') {
+    await runMigrateFromSupabaseToD1();
+    return;
+  }
+
   const repostSlug = (process.env.REPOST_SLUG || '').trim();
   if (repostSlug) {
     await runRepostBySlug(repostSlug, process.env.REPOST_PHOTO_QUERY || '');
@@ -1295,8 +1448,8 @@ async function main() {
     return;
   }
 
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
+  if (!BBN_ADMIN_SECRET && (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY)) {
+    throw new Error('BBN_ADMIN_SECRET (or legacy SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY) is required');
   }
   if (GROQ_KEYS.length === 0 && OPENROUTER_KEYS.length === 0) {
     throw new Error('At least one of GROQ_API_KEYS or OPENROUTER_API_KEY is required');
@@ -1623,20 +1776,34 @@ async function main() {
         const enPayload = buildSchemaMatchedPayload(enCols, enRaw);
         const ptPayload = buildSchemaMatchedPayload(ptCols, ptRaw);
 
-        await supabaseRequest('articles', {
-          method: 'POST',
-          headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify(enPayload),
-        });
-        console.log(`✅ [Supabase] Inserted EN article: ${enRaw.headline}`);
+        if (BBN_ADMIN_SECRET) {
+          await bbnAdminRequest('/api/admin/articles', {
+            method: 'POST',
+            body: JSON.stringify({ lang: 'en', article: enPayload }),
+          });
+          console.log(`✅ [D1] Inserted EN article: ${enRaw.headline}`);
 
-        if (ptCols.size > 0) {
-          await supabaseRequest('artigos', {
+          await bbnAdminRequest('/api/admin/articles', {
+            method: 'POST',
+            body: JSON.stringify({ lang: 'pt', article: ptPayload }),
+          });
+          console.log(`✅ [D1] Inserted PT article: ${ptRaw.headline}`);
+        } else {
+          await supabaseRequest('articles', {
             method: 'POST',
             headers: { Prefer: 'return=minimal' },
-            body: JSON.stringify(ptPayload),
+            body: JSON.stringify(enPayload),
           });
-          console.log(`✅ [Supabase] Inserted PT article: ${ptRaw.headline}`);
+          console.log(`✅ [Supabase] Inserted EN article: ${enRaw.headline}`);
+
+          if (ptCols.size > 0) {
+            await supabaseRequest('artigos', {
+              method: 'POST',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(ptPayload),
+            });
+            console.log(`✅ [Supabase] Inserted PT article: ${ptRaw.headline}`);
+          }
         }
 
         // Warm up OG URL + same-origin OG image before Threads/Meta crawls it

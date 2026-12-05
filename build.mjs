@@ -270,17 +270,32 @@ const PRIVACY_BODY_EN = `
           </section>
 `;
 
-// ── Fetch articles from Supabase (articles or artigos) ────────
+// ── Fetch articles from Cloudflare D1 Edge API (with legacy Supabase fallback during cutover) ──
 async function fetchSupabaseTable(tableName) {
-  const { supabaseUrl, supabaseKey, supabaseLimit } = CONFIG;
+  const { baseUrl, supabaseUrl, supabaseKey, supabaseLimit } = CONFIG;
+  const lang = tableName === 'artigos' ? 'pt' : 'en';
+  const maxRows = supabaseLimit || 500;
 
-  if (!supabaseKey) {
-    throw new Error('SUPABASE_ANON_KEY not set in environment variables.');
+  // 1. Primary: Cloudflare D1 Edge API (zero egress, unlimited free tier)
+  try {
+    const apiUrl = `${baseUrl}/api/articles?lang=${lang}&limit=${maxRows}&offset=0`;
+    const apiRes = await fetch(apiUrl, { signal: AbortSignal.timeout(15000) });
+    if (apiRes.ok) {
+      const apiRows = await apiRes.json();
+      if (Array.isArray(apiRows) && apiRows.length > 0) {
+        console.log(`☁️  [D1 API] Loaded ${apiRows.length} rows for ${tableName}`);
+        return apiRows;
+      }
+    }
+  } catch (err) {
+    console.warn(`⚠️ [D1 API] Could not load ${tableName} (${err.message}); falling back to legacy Supabase...`);
   }
 
+  // 2. Fallback: Legacy Supabase (only used before D1 migration completes)
+  if (!supabaseKey) return [];
   let allRows = [];
   let from = 0;
-  const pageSize = 1000;
+  const pageSize = 500;
 
   while (true) {
     const url = `${supabaseUrl}/rest/v1/${tableName}?order=created_at.desc&limit=${pageSize}&offset=${from}&select=*`;
@@ -294,8 +309,8 @@ async function fetchSupabaseTable(tableName) {
 
     if (!res.ok) {
       const errText = await res.text();
-      if (res.status === 404 || res.status === 400) {
-        console.warn(`⚠️ Warning: Supabase table '${tableName}' (${res.status}): ${errText}`);
+      if (res.status === 404 || res.status === 400 || res.status === 402) {
+        console.warn(`⚠️ Warning: Legacy Supabase table '${tableName}' (${res.status}): ${errText.slice(0, 140)}`);
         return [];
       }
       throw new Error(`Supabase fetch failed for '${tableName}' (${res.status}): ${errText}`);
@@ -305,7 +320,7 @@ async function fetchSupabaseTable(tableName) {
     if (!Array.isArray(rows) || rows.length === 0) break;
 
     allRows = allRows.concat(rows);
-    if (rows.length < pageSize || allRows.length >= (supabaseLimit || 5000)) break;
+    if (rows.length < pageSize || allRows.length >= maxRows) break;
     from += pageSize;
   }
 
@@ -1983,7 +1998,7 @@ map $http_accept_language $preferred_lang {
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://www.clarity.ms https://*.clarity.ms; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https://*.supabase.co https://api.coinbase.com https://api.kraken.com https://api.binance.com https://www.google-analytics.com https://region1.google-analytics.com https://www.clarity.ms https://*.clarity.ms; frame-ancestors 'none'; base-uri 'self'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://www.clarity.ms https://*.clarity.ms; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https://bbnews.cc https://*.supabase.co https://api.coinbase.com https://api.kraken.com https://api.binance.com https://www.google-analytics.com https://region1.google-analytics.com https://www.clarity.ms https://*.clarity.ms; frame-ancestors 'none'; base-uri 'self'; object-src 'none'
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

@@ -1,4 +1,7 @@
-// --- BBN Configuration (injetada pelo build SSG via window.__BBN_CONFIG__) ---
+// --- BBN Configuration (Cloudflare D1 Edge API via bbnews.cc/api/*) ---
+const BBN_API_BASE = (typeof window !== 'undefined' && window.location.hostname === 'bbnews.cc')
+  ? ''
+  : 'https://bbnews.cc';
 const SUPABASE_URL = window.__BBN_CONFIG__?.url || 'https://thyibhsuhpxqexjvprct.supabase.co';
 const SUPABASE_ANON_KEY = window.__BBN_CONFIG__?.key || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRoeWliaHN1aHB4cWV4anZwcmN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA1OTQ5MjAsImV4cCI6MjA5NjE3MDkyMH0._KQeNO86_wm4yzXEf_2T6GVNFazWdWl0n25Oq1jZtOI';
 
@@ -505,14 +508,11 @@ const BBN_DISLIKE_REASONS = {
 };
 
 async function callFeedbackRpc(fnName, payload) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+  const action = fnName === 'submit_article_vote' ? 'submit' : 'get';
+  const res = await fetch(`${BBN_API_BASE}/api/votes`, {
     method: 'POST',
-    headers: {
-      'apikey': SUPABASE_ANON_KEY,
-      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(payload)
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...payload })
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -1159,28 +1159,26 @@ function writeCachedArticles(locale, items) {
 
 async function fetchFromSupabase(limit = 60) {
   const locale = getCurrentLocale();
-  const primaryTable = locale === 'pt' ? 'artigos' : 'articles';
+  const primaryLang = locale === 'pt' ? 'pt' : 'en';
   const safeLimit = Math.max(10, Math.min(500, parseInt(limit, 10) || 60));
 
-  async function fetchTable(table) {
-    const url = `${SUPABASE_URL}/rest/v1/${table}?order=created_at.desc&limit=${safeLimit}&select=*`;
-    const res = await fetch(url, {
-      headers: {
-        'apikey': SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
-      }
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return Array.isArray(data) && data.length > 0 ? data : null;
+  async function fetchFeed(lang) {
+    try {
+      const res = await fetch(`${BBN_API_BASE}/api/articles?lang=${lang}&limit=${safeLimit}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      return Array.isArray(data) && data.length > 0 ? data : null;
+    } catch {
+      return null;
+    }
   }
 
-  let rows = await fetchTable(primaryTable);
-  if (!rows && primaryTable === 'artigos') {
+  let rows = await fetchFeed(primaryLang);
+  if (!rows && primaryLang === 'pt') {
     // Graceful fallback to English articles if Portuguese table is still populating
-    rows = await fetchTable('articles');
+    rows = await fetchFeed('en');
   }
-  if (!rows || rows.length === 0) throw new Error('No articles in Supabase');
+  if (!rows || rows.length === 0) throw new Error('No articles available from BBN API');
 
   // Map Supabase columns to BBN article format and filter out empty/untitled ones
   return rows.map(row => {

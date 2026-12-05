@@ -36,20 +36,34 @@ const PLATFORM_RATE_LIMITS = {
   },
 };
 
+const BBN_API_URL = (process.env.BBN_API_URL || 'https://bbnews.cc').replace(/\/+$/, '');
+const BBN_ADMIN_SECRET = (process.env.BBN_ADMIN_SECRET || '').trim();
+
 async function loadPlatformTimestamps({ serviceKey, supabaseUrl, serviceRoleKey }) {
-  if (!supabaseUrl || !serviceRoleKey || !serviceKey) return [];
+  if (!serviceKey) return [];
   try {
-    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
-    const res = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.${encodeURIComponent(serviceKey)}&select=access_token`, {
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        'apikey': serviceRoleKey,
-        'Authorization': `Bearer ${serviceRoleKey}`,
-      },
-    });
-    if (!res.ok) return [];
-    const rows = await res.json();
-    const raw = rows?.[0]?.access_token;
+    let raw = '';
+    if (BBN_ADMIN_SECRET) {
+      const res = await fetch(`${BBN_API_URL}/api/admin/tokens/${encodeURIComponent(serviceKey)}`, {
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Authorization': `Bearer ${BBN_ADMIN_SECRET}` },
+      });
+      if (!res.ok) return [];
+      const row = await res.json();
+      raw = row?.access_token || '';
+    } else if (supabaseUrl && serviceRoleKey) {
+      const cleanUrl = supabaseUrl.replace(/\/+$/, '');
+      const res = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.${encodeURIComponent(serviceKey)}&select=access_token`, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'apikey': serviceRoleKey,
+          'Authorization': `Bearer ${serviceRoleKey}`,
+        },
+      });
+      if (!res.ok) return [];
+      const rows = await res.json();
+      raw = rows?.[0]?.access_token || '';
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
@@ -62,11 +76,24 @@ async function loadPlatformTimestamps({ serviceKey, supabaseUrl, serviceRoleKey 
 }
 
 async function savePlatformTimestamps({ serviceKey, label, supabaseUrl, serviceRoleKey, timestamps }) {
-  if (!supabaseUrl || !serviceRoleKey || !serviceKey) return;
+  if (!serviceKey) return;
   try {
-    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     const pruned = timestamps.filter((ts) => ts >= cutoff).slice(-60);
+    if (BBN_ADMIN_SECRET) {
+      await fetch(`${BBN_API_URL}/api/admin/tokens/${encodeURIComponent(serviceKey)}`, {
+        method: 'PUT',
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ access_token: JSON.stringify(pruned) }),
+      });
+      return;
+    }
+    if (!supabaseUrl || !serviceRoleKey) return;
+    const cleanUrl = supabaseUrl.replace(/\/+$/, '');
     await fetch(`${cleanUrl}/rest/v1/system_tokens?on_conflict=service`, {
       method: 'POST',
       signal: AbortSignal.timeout(10000),
@@ -168,9 +195,30 @@ export async function getPostPulseAccessToken({
   supabaseUrl,
   serviceRoleKey,
 }) {
-  // 1. Try loading latest rotated token from private Supabase table `system_tokens`
+  // 1. Try loading latest rotated token from Cloudflare D1 `system_tokens` (or legacy Supabase)
   let activeRefreshToken = refreshToken;
-  if (supabaseUrl && serviceRoleKey) {
+  if (BBN_ADMIN_SECRET) {
+    try {
+      const getRes = await fetch(`${BBN_API_URL}/api/admin/tokens/postpulse`, {
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Authorization': `Bearer ${BBN_ADMIN_SECRET}` },
+      });
+      if (getRes.ok) {
+        const saved = await getRes.json();
+        if (saved?.access_token && saved?.expires_at) {
+          const expiresMs = new Date(saved.expires_at).getTime();
+          if (expiresMs > Date.now() + 5 * 60 * 1000) {
+            return saved.access_token;
+          }
+        }
+        if (saved?.refresh_token) {
+          activeRefreshToken = saved.refresh_token;
+        }
+      }
+    } catch (err) {
+      console.warn(`[PostPulse] Could not read D1 system_tokens: ${err.message}`);
+    }
+  } else if (supabaseUrl && serviceRoleKey) {
     try {
       const cleanUrl = supabaseUrl.replace(/\/+$/, '');
       const getRes = await fetch(`${cleanUrl}/rest/v1/system_tokens?service=eq.postpulse&select=*`, {
@@ -215,14 +263,35 @@ export async function getPostPulseAccessToken({
     throw new Error(`PostPulse OAuth refresh failed (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
   }
 
-  // 3. Persist the new access_token + rotated refresh_token back to Supabase `system_tokens`
-  if (supabaseUrl && serviceRoleKey) {
+  // 3. Persist the new access_token + rotated refresh_token back to Cloudflare D1 `system_tokens` (or legacy Supabase)
+  const expiresInSec = Number(data.expires_in) || 82800;
+  const expiresAt = new Date(Date.now() + expiresInSec * 1000).toISOString();
+  const nextRefresh = data.refresh_token || activeRefreshToken;
+
+  if (BBN_ADMIN_SECRET) {
+    try {
+      const putRes = await fetch(`${BBN_API_URL}/api/admin/tokens/postpulse`, {
+        method: 'PUT',
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          access_token: data.access_token,
+          refresh_token: nextRefresh,
+          expires_at: expiresAt,
+        }),
+      });
+      if (!putRes.ok) {
+        console.warn(`[PostPulse] Could not save rotated token to D1 (HTTP ${putRes.status})`);
+      }
+    } catch (err) {
+      console.warn(`[PostPulse] Failed saving rotated token to D1: ${err.message}`);
+    }
+  } else if (supabaseUrl && serviceRoleKey) {
     try {
       const cleanUrl = supabaseUrl.replace(/\/+$/, '');
-      const expiresInSec = Number(data.expires_in) || 82800;
-      const expiresAt = new Date(Date.now() + expiresInSec * 1000).toISOString();
-      const nextRefresh = data.refresh_token || activeRefreshToken;
-
       const upsertRes = await fetch(`${cleanUrl}/rest/v1/system_tokens?on_conflict=service`, {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
