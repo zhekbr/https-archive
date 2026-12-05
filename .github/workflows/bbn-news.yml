@@ -55,7 +55,7 @@ jobs:
 
       - name: Run BBN Breaking News Pipeline
         env:
-          BBN_API_URL: BBN_API_URL: https://bbn-og-tags.jonathansantost99.workers.dev
+          BBN_API_URL: https://bbn-og-tags.jonathansantost99.workers.dev
           BBN_ADMIN_SECRET: ${{ secrets.BBN_ADMIN_SECRET }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
