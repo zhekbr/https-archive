@@ -21,6 +21,14 @@ on:
         required: false
         default: ''
         type: string
+      migrate_from_supabase:
+        description: 'Migração única: copiar todos os artigos, votos e tokens do Supabase para Cloudflare D1'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 concurrency:
   group: bbn-news-pipeline
@@ -47,6 +55,8 @@ jobs:
 
       - name: Run BBN Breaking News Pipeline
         env:
+          BBN_API_URL: https://bbnews.cc
+          BBN_ADMIN_SECRET: ${{ secrets.BBN_ADMIN_SECRET }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
@@ -62,4 +72,5 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           REPOST_SLUG: ${{ inputs.repost_slug || '' }}
           REPOST_PHOTO_QUERY: ${{ inputs.repost_photo_query || '' }}
+          MIGRATE_FROM_SUPABASE: ${{ inputs.migrate_from_supabase || 'false' }}
         run: node scripts/bbn-pipeline.mjs
