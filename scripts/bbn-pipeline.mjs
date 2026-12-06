@@ -1598,7 +1598,7 @@ async function main() {
 
         // Guard against cookie-consent / paywall / blocked / AI refusal garbage ever reaching the site or social media
         const GARBAGE_HEADLINE_RE =
-          /(cookie consent|not financial news|enable javascript|access denied|subscribe to read|no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|no news content|missing article|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|no article content|blocked by paywall|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|conte[úu]do indispon[íi]vel|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i;
+          /(cookie consent|not financial news|enable javascript|access denied|subscribe to read|no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|no news content|missing article|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|no article content|blocked by paywall|website security verification|security verification hinders|verify you are human|just a moment|cloudflare|captcha|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|conte[úu]do indispon[íi]vel|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i;
         const rawImageHeadline = String(enEd.image_headline || '').trim();
         if (
           GARBAGE_HEADLINE_RE.test(cleanEnHeadline) ||

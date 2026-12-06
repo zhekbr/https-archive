@@ -753,19 +753,21 @@ export async function findBestBackgroundImage({
 
   // Safe Pexels-only fallback helper (FAIL-CLOSED: Pexels strictly prohibits nudity/NSFW by platform policy)
   const getSafePexelsFallback = async (reasonLabel) => {
-    if (pexelsList.length > 0) {
-      const picked = pexelsList[0];
-      console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using moderated Pexels editorial photo: ${picked.label}`);
-      await recordUsedBackgroundImage({ url: picked.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-      return { url: picked.url, focalX: 50, focalY: 40 };
+    for (const picked of pexelsList) {
+      if (await fetchImageAsDataUri(picked.url)) {
+        console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using moderated Pexels editorial photo: ${picked.label}`);
+        await recordUsedBackgroundImage({ url: picked.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
+        return { url: picked.url, focalX: 50, focalY: 40 };
+      }
     }
     if (pexelsApiKey) {
       const safeFallbacks = await searchPexelsCandidates('financial district architecture night', pexelsApiKey, 3, usedUrls);
-      if (safeFallbacks.length > 0) {
-        const picked = safeFallbacks[0];
-        console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using clean architectural Pexels photo: ${picked.label}`);
-        await recordUsedBackgroundImage({ url: picked.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
-        return { url: picked.url, focalX: 50, focalY: 40 };
+      for (const picked of safeFallbacks) {
+        if (await fetchImageAsDataUri(picked.url)) {
+          console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using clean architectural Pexels photo: ${picked.label}`);
+          await recordUsedBackgroundImage({ url: picked.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
+          return { url: picked.url, focalX: 50, focalY: 40 };
+        }
       }
     }
     console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; returning clean text-only dark card (zero unverified image).`);
@@ -821,8 +823,13 @@ export async function findBestBackgroundImage({
         `🧐 [ImageJudge] ${cand.source} safe=true score=${effectiveScore}/10 wm=${verdict.hasWatermark} focus=(${focalX}%,${focalY}%) (${verdict.judge}): ${verdict.reason} | ${cand.label}`
       );
 
-      // Only store Vision-AI-verified SAFE candidates with score >= 5
+      // Only store Vision-AI-verified SAFE candidates with score >= 5 AND verified downloadable image bytes (prevents black backgrounds!)
       if (effectiveScore >= 5 && !verdict.hasWatermark) {
+        const downloadable = await fetchImageAsDataUri(cand.url);
+        if (!downloadable) {
+          console.warn(`⚠️ [ImageJudge] Skipping unloadable image URL (${cand.source}): ${cand.label}`);
+          continue;
+        }
         const scored = { ...cand, score: effectiveScore, focalX, focalY, reason: verdict.reason };
         if (!bestOverall || effectiveScore > bestOverall.score) bestOverall = scored;
         if (cand.isReal && (!bestReal || effectiveScore > bestReal.score)) bestReal = scored;
@@ -891,6 +898,44 @@ export async function findBestBackgroundImage({
   return { url: chosen.url, focalX: finalFocalX, focalY: finalFocalY };
 }
 
+// Cache downloaded background images as base64 Data URIs so HeadlessChrome NEVER hits
+// Wikimedia 429 rate-limits or CORS failures (which caused black backgrounds + broken img icons!)
+const dataUriCache = new Map();
+
+export async function fetchImageAsDataUri(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(s)) return s;
+  if (!/^https?:\/\//i.test(s)) return '';
+  if (dataUriCache.has(s)) return dataUriCache.get(s);
+
+  const attemptFetch = async (targetUrl) => {
+    const res = await fetch(targetUrl, {
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        'User-Agent': 'BBN-NewsBot/1.0 (https://bbnews.cc; contact@bbnews.cc)',
+        'Accept': 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
+      },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!ct.startsWith('image/')) throw new Error(`Non-image content-type: ${ct || 'unknown'}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 4000) throw new Error(`Image too small (${buf.length} bytes)`);
+    return `data:${ct};base64,${buf.toString('base64')}`;
+  };
+
+  try {
+    const dataUri = await attemptFetch(s);
+    if (dataUriCache.size > 40) dataUriCache.clear();
+    dataUriCache.set(s, dataUri);
+    return dataUri;
+  } catch (err) {
+    console.warn(`⚠️ [ImageFetch] Failed to download background image (${err.message}): ${s.slice(0, 100)}`);
+    return '';
+  }
+}
+
 export async function createImageRenderer() {
   const executablePath = detectChromeExecutable();
   if (!executablePath) {
@@ -922,11 +967,15 @@ export async function createImageRenderer() {
 
   return {
     async render({ title, subline = 'bbnews.cc', imgUrl, width = 1080, height = 1080, focalX = 50, focalY = 30, format = 'png' }) {
+      const embeddedImg = imgUrl ? (await fetchImageAsDataUri(imgUrl)) : '';
+      if (imgUrl && !embeddedImg) {
+        console.warn(`⚠️ [Image] Background image failed pre-fetch; rendering without broken URL.`);
+      }
       const page = await browser.newPage();
       try {
         await page.setViewport({ width, height, deviceScaleFactor: 1 });
         const cleanTitle = String(title || '').replace(/\*\*/g, '').trim();
-        const html = buildImageHtml({ title: cleanTitle, subline, img_url: imgUrl, width, height, focalX, focalY });
+        const html = buildImageHtml({ title: cleanTitle, subline, img_url: embeddedImg, width, height, focalX, focalY });
         await page.setContent(html, { waitUntil: 'networkidle0', timeout: 30000 });
         await page.waitForFunction(() => window.__BBN_READY__ === true, { timeout: 10000 });
         const canvasEl = await page.$('.canvas');
@@ -943,11 +992,11 @@ export async function createImageRenderer() {
       }
     },
     async renderCleanOg({ imgUrl, width = 1200, height = 630, focalX = 50, focalY = 30 }) {
-      const safeImgUrl = /^https?:\/\//i.test(String(imgUrl || '').trim()) ? String(imgUrl).trim() : '';
-      if (!safeImgUrl) return null;
+      const embeddedImg = imgUrl ? (await fetchImageAsDataUri(imgUrl)) : '';
+      if (!embeddedImg) return null;
       const safeX = Math.max(0, Math.min(100, Number.isFinite(Number(focalX)) ? Math.round(Number(focalX)) : 50));
       const safeY = Math.max(0, Math.min(100, Number.isFinite(Number(focalY)) ? Math.round(Number(focalY)) : 30));
-      const escUrl = safeImgUrl.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const escUrl = embeddedImg.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       const page = await browser.newPage();
       try {
         await page.setViewport({ width, height, deviceScaleFactor: 1 });
@@ -955,8 +1004,13 @@ export async function createImageRenderer() {
           *{margin:0;padding:0;box-sizing:border-box;}
           html,body{width:${width}px;height:${height}px;overflow:hidden;background:#0d0d0d;}
           img{width:100%;height:100%;object-fit:cover;object-position:${safeX}% ${safeY}%;filter:contrast(1.05) brightness(1.03) saturate(1.04);display:block;}
-        </style></head><body><img src="${escUrl}" crossorigin="anonymous" alt="" /></body></html>`;
+        </style></head><body><img src="${escUrl}" alt="" /></body></html>`;
         await page.setContent(html, { waitUntil: 'networkidle0', timeout: 25000 });
+        const loaded = await page.evaluate(() => {
+          const el = document.querySelector('img');
+          return Boolean(el && el.complete && el.naturalWidth > 0);
+        });
+        if (!loaded) return null;
         const buffer = await page.screenshot({ type: 'jpeg', quality: 86 });
         return { buffer };
       } finally {

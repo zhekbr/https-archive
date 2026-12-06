@@ -13,8 +13,9 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
 
-  const safeImgUrl = /^https?:\/\//i.test(String(img_url || '').trim())
-    ? String(img_url).trim()
+  const rawImg = String(img_url || '').trim();
+  const safeImgUrl = (/^https?:\/\//i.test(rawImg) || /^data:image\/[a-z0-9.+-]+;base64,/i.test(rawImg))
+    ? rawImg
     : '';
 
   const safeFocalX = Math.max(0, Math.min(100, Number.isFinite(Number(focalX)) ? Math.round(Number(focalX)) : 50));
@@ -212,7 +213,7 @@ export function buildImageHtml({ title, subline, img_url, width = 1080, height =
 </head>
 <body>
   <div class="canvas" id="canvas">
-    ${safeImgUrl ? `<img class="bg-image" src="${esc(safeImgUrl)}" alt="" crossorigin="anonymous" />` : ''}
+    ${safeImgUrl ? `<img class="bg-image" src="${esc(safeImgUrl)}" alt="" />` : ''}
     <div class="overlay"></div>
 
     <div class="badge">
