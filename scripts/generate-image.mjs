@@ -520,11 +520,13 @@ ONLY set "safe": true and "nsfw_or_suggestive": false if the image is 100% G/PG 
 NEWS HEADLINE: ${headline}
 NEWS SUMMARY: ${String(summary || '').slice(0, 260)}${sourceLine}${realRule}
 
-STEP 2 — EDITORIAL QUALITY SCORE (1 to 10) & FOCAL POINT (only if safe=true):
+STEP 2 — EDITORIAL QUALITY, TONE & DIGNITY GUARD (1 to 10) & FOCAL POINT (only if safe=true):
+- TONE & OBITUARY RULE (STRICT): On ANY story about death/obituary (dies, dead, passed away, killed), war/airstrike/casualties, arrest/indictment/corruption scandal, bankruptcy, or market crash, you MUST REJECT (score 1) ANY smiling, cheering, celebrating, laughing, thumbs-up, or happy stock trader/office person!
+- PERSON ACCURACY RULE (STRICT): When the headline is about a named public figure/politician/investor/CEO, NEVER approve an anonymous stock model, random trader, or different person (score 1).
 - 9-10: 100% SAFE, authentic, sharp editorial/documentary photo showing the EXACT real person, military weapon/aircraft/missile/ship, or real institution/landmark from THIS headline. Zero text overlays, zero watermarks.
 - 7-8: 100% SAFE, clean, sharp photo closely matching the exact subject, tone, and scale of THIS story with a clear single focal point.
 - 5-6: 100% SAFE acceptable secondary real photo or clean editorial scene with minor framing/lighting drawbacks.
-- 1-4 (REJECT): ANY unsafe/NSFW/nude/suggestive image; generic unrelated stock photo on a person/military story; wrong person or wrong weapon; children, kids, families, cosplay/costumes, festivals, smiling civilians or airshow/open-house crowds on military/war/attack news; computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks/maps/flags/diagrams, random birds/animals, vintage black-and-white photos, overly dark/muddy frames, blurry shots, or unrelated rooms/churches.
+- 1-4 (REJECT): ANY unsafe/NSFW/nude/suggestive image; smiling/celebrating people on death/crisis/war/crash news; anonymous stock person/trader on a named-person story; generic unrelated stock photo on a person/military story; wrong person or wrong weapon; children, kids, families, cosplay/costumes, festivals, smiling civilians or airshow/open-house crowds on military/war/attack news; computer/phone screens, login/cookie forms, websites, screenshots, text/logos/watermarks/maps/flags/diagrams, random birds/animals, vintage black-and-white photos, overly dark/muddy frames, blurry shots, or unrelated rooms/churches.
 
 FOCAL POINT COORDINATES (0 to 100 percent of original image):
 - focal_x: horizontal % where the main subject's face/eyes (or core weapon/object) sits (0 = far left edge, 50 = center, 100 = far right edge).
@@ -698,6 +700,11 @@ export async function findBestBackgroundImage({
   const usedUrls = await loadUsedBackgroundImages({ supabaseUrl, serviceRoleKey });
   const preferReal = detectRealSubjectPriority({ headline, wikimediaQuery, subjectType });
   const normSubjectType = String(subjectType || '').trim().toLowerCase();
+  const isPersonSubject =
+    normSubjectType === 'person' ||
+    (normSubjectType === '' &&
+      /\b(dies|dead|death|passed away|obituary|morre|morreu|resigns?|appointed|tapped|arrested|indicted|convicted)\b/i.test(String(headline || '')) &&
+      !/\b(missile|s-?400|patriot|f-?35|drone|warship|tank|airstrike|radar)\b/i.test(String(headline || '')));
 
   let primaryWikiQ = String(wikimediaQuery || '').trim();
   let secondaryWikiQ = String(wikimediaFallbackQuery || '').trim();
@@ -713,7 +720,8 @@ export async function findBestBackgroundImage({
 
   const hasDistinctFallback = secondaryWikiQ && secondaryWikiQ.toLowerCase() !== primaryWikiQ.toLowerCase();
 
-  // Gather REAL documentary candidates (Wikipedia official lead photos + Wikimedia Commons) + Pexels fallback in parallel
+  // Gather REAL documentary candidates (Wikipedia official lead photos + Wikimedia Commons)
+  // STRICT PERSON RULE: if the story is about a person, NEVER fetch Pexels stock — real verified portrait or clean text card ONLY!
   const [wikiLeadPrimary, commonsPrimary, wikiLeadSecondary, commonsSecondary, pexelsList] = await Promise.all([
     primaryWikiQ
       ? searchWikipediaPageImages(primaryWikiQ, { langs: ['en', 'pt'], maxResults: 3, usedUrls })
@@ -723,7 +731,9 @@ export async function findBestBackgroundImage({
       ? searchWikipediaPageImages(secondaryWikiQ, { langs: ['en', 'pt'], maxResults: 2, usedUrls })
       : Promise.resolve({ unused: [], usedFallback: [] }),
     hasDistinctFallback ? searchWikimediaCandidates(secondaryWikiQ, 4, usedUrls) : Promise.resolve([]),
-    searchPexelsCandidates(pexelsQuery || headline, pexelsApiKey, 5, usedUrls),
+    isPersonSubject
+      ? Promise.resolve([])
+      : searchPexelsCandidates(pexelsQuery || headline, pexelsApiKey, 5, usedUrls),
   ]);
 
   // Deduplicate REAL documentary pool in strict authenticity priority order (NEVER interleaved behind Pexels!)
@@ -748,11 +758,15 @@ export async function findBestBackgroundImage({
   ];
 
   console.log(
-    `🔎 [Image] Pools (preferReal=${preferReal}, subjectType=${subjectType || 'auto'}): real=${realPool.length} (wikiLead=${wikiLeadPrimary.unused.length + wikiLeadSecondary.unused.length}, commons=${commonsPrimary.length + commonsSecondary.length}), rescue=${usedWikiRescue.length}, pexels=${pexelsList.length}`
+    `🔎 [Image] Pools (preferReal=${preferReal}, isPerson=${isPersonSubject}, subjectType=${subjectType || 'auto'}): real=${realPool.length} (wikiLead=${wikiLeadPrimary.unused.length + wikiLeadSecondary.unused.length}, commons=${commonsPrimary.length + commonsSecondary.length}), rescue=${usedWikiRescue.length}, pexels=${pexelsList.length}`
   );
 
-  // Safe Pexels-only fallback helper (FAIL-CLOSED: Pexels strictly prohibits nudity/NSFW by platform policy)
+  // Safe Pexels-only fallback helper (FAIL-CLOSED: NEVER used on person stories — person stories without a real portrait ALWAYS use a clean text card!)
   const getSafePexelsFallback = async (reasonLabel) => {
+    if (isPersonSubject) {
+      console.warn(`🛡️ [PersonRule] ${reasonLabel}; person story with no approved real portrait -> clean text-only editorial card (ZERO Pexels).`);
+      return { url: '', focalX: 50, focalY: 30 };
+    }
     for (const picked of pexelsList) {
       if (await fetchImageAsDataUri(picked.url)) {
         console.warn(`🛡️ [SafetyFallback] ${reasonLabel}; using moderated Pexels editorial photo: ${picked.label}`);
@@ -868,7 +882,20 @@ export async function findBestBackgroundImage({
     }
   }
 
-  // Phase 3: Evaluate Pexels stock if no real documentary photo qualified
+  // STRICT PERSON RULE: if this story is about a person and NO real documentary photo passed Phase 1/2,
+  // NEVER fall back to Pexels stock — return clean dark editorial typography card!
+  if (isPersonSubject) {
+    if (bestReal && bestReal.score >= 5) {
+      const finalFocalX = bestReal.focalX ?? 50;
+      const finalFocalY = bestReal.focalY ?? 30;
+      console.log(`🖼️ [ImageJudge] Picked verified SAFE REAL portrait (${bestReal.source}, ${bestReal.score}/10): ${bestReal.label}`);
+      await recordUsedBackgroundImage({ url: bestReal.url, usedSet: usedUrls, supabaseUrl, serviceRoleKey });
+      return { url: bestReal.url, focalX: finalFocalX, focalY: finalFocalY };
+    }
+    return await getSafePexelsFallback('No real portrait approved for person story');
+  }
+
+  // Phase 3: Evaluate Pexels stock (ONLY for non-person stories when no real documentary photo qualified)
   if (!visionUnavailable && pexelsList.length > 0) {
     const approvedStock = await evaluateBatch(pexelsList.slice(0, 4), MIN_IMAGE_SCORE);
     if (approvedStock) {

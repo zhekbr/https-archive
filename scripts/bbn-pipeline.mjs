@@ -1660,16 +1660,26 @@ async function main() {
             });
             console.log(`🖼️ [Image] Uploaded 1080x1080 JPEG to Supabase Storage: ${filename}`);
 
-            // 7a-OG. Clean 1200x630 horizontal OG JPEG (zero text overlay, Vision-AI centered) for Threads / X / WhatsApp link cards
-            if (bgUrl && enSlug && typeof imageRenderer.renderCleanOg === 'function') {
+            // 7a-OG. 1200x630 horizontal OG JPEG for Threads / X / WhatsApp link cards
+            // (Clean photo when bgUrl exists; dignified BBN editorial typography card when bgUrl is empty!)
+            if (enSlug) {
               try {
-                const ogRendered = await imageRenderer.renderCleanOg({
-                  imgUrl: bgUrl,
-                  width: 1200,
-                  height: 630,
-                  focalX,
-                  focalY,
-                });
+                const ogRendered = (bgUrl && typeof imageRenderer.renderCleanOg === 'function')
+                  ? await imageRenderer.renderCleanOg({
+                      imgUrl: bgUrl,
+                      width: 1200,
+                      height: 630,
+                      focalX,
+                      focalY,
+                    })
+                  : await imageRenderer.render({
+                      title: cardTitle,
+                      subline: 'bbnews.cc',
+                      imgUrl: '',
+                      width: 1200,
+                      height: 630,
+                      format: 'jpeg',
+                    });
                 if (ogRendered?.buffer) {
                   await uploadImageToSupabase({
                     buffer: ogRendered.buffer,
@@ -1687,7 +1697,7 @@ async function main() {
                       contentType: 'image/jpeg',
                     });
                   }
-                  console.log(`🔗 [OG] Uploaded 1200x630 clean link-card photo: og/${enSlug}.jpg`);
+                  console.log(`🔗 [OG] Uploaded 1200x630 ${bgUrl ? 'clean photo' : 'editorial text card'}: og/${enSlug}.jpg`);
                 }
               } catch (ogErr) {
                 console.warn(`⚠️ [OG] Clean 1200x630 render failed (will fallback to img_post): ${ogErr.message}`);
