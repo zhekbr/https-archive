@@ -93,6 +93,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(fullUrl);
   console.log('\n⏳ Clique em "Autorizar" no navegador. Aguardando retorno...\n');
   if (process.platform === 'win32') {
-    execFile('cmd.exe', ['/c', 'start', '', fullUrl], () => {});
+    execFile('powershell', ['-NoProfile', '-Command', `Start-Process '${fullUrl.replace(/'/g, "''")}'`], () => {});
   }
 });

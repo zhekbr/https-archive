@@ -246,22 +246,33 @@ export async function getPostPulseAccessToken({
     }
   }
 
-  // 2. Refresh OAuth2 access token (and capture rotated refresh_token)
-  const res = await fetch('https://auth.post-pulse.com/oauth/token', {
-    method: 'POST',
-    signal: AbortSignal.timeout(15000),
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      grant_type: 'refresh_token',
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: activeRefreshToken,
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok || !data?.access_token) {
-    throw new Error(`PostPulse OAuth refresh failed (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+  // 2. Refresh OAuth2 access token (if stored D1 token fails, automatically retry with env secret refreshToken!)
+  const tryRefresh = async (tokenToUse) => {
+    const r = await fetch('https://auth.post-pulse.com/oauth/token', {
+      method: 'POST',
+      signal: AbortSignal.timeout(15000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: tokenToUse,
+      }),
+    });
+    const d = await r.json().catch(() => ({}));
+    return { ok: r.ok && Boolean(d?.access_token), status: r.status, data: d, usedToken: tokenToUse };
+  };
+
+  let attempt = await tryRefresh(activeRefreshToken);
+  if (!attempt.ok && refreshToken && activeRefreshToken !== refreshToken) {
+    console.warn(`↩️ [PostPulse] Stored refresh token rejected (HTTP ${attempt.status}); retrying with GitHub Secret refresh_token...`);
+    attempt = await tryRefresh(refreshToken);
   }
+  if (!attempt.ok) {
+    throw new Error(`PostPulse OAuth refresh failed (HTTP ${attempt.status}): ${JSON.stringify(attempt.data).slice(0, 200)}`);
+  }
+  const data = attempt.data;
+  activeRefreshToken = attempt.usedToken;
 
   // 3. Persist the new access_token + rotated refresh_token back to Cloudflare D1 `system_tokens` (or legacy Supabase)
   const expiresInSec = Number(data.expires_in) || 82800;
