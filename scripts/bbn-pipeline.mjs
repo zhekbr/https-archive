@@ -130,18 +130,28 @@ function putModelInCooldown(id, reason, durationMs = LLM_COOLDOWN_MS) {
 }
 
 async function loadLlmCooldowns() {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/system_tokens?service=eq.llm_cooldowns&select=access_token`, {
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        'apikey': SUPABASE_SERVICE_ROLE_KEY,
-        'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-    });
-    if (!res.ok) return;
-    const rows = await res.json();
-    const raw = rows?.[0]?.access_token;
+    let raw = '';
+    if (BBN_ADMIN_SECRET) {
+      const res = await fetch(`${BBN_API_URL}/api/admin/tokens/llm_cooldowns`, {
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Authorization': `Bearer ${BBN_ADMIN_SECRET}` },
+      });
+      if (!res.ok) return;
+      const row = await res.json();
+      raw = row?.access_token || '';
+    } else if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/system_tokens?service=eq.llm_cooldowns&select=access_token`, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'apikey': SUPABASE_SERVICE_ROLE_KEY,
+          'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+      });
+      if (!res.ok) return;
+      const rows = await res.json();
+      raw = rows?.[0]?.access_token || '';
+    }
     if (!raw) return;
     const parsed = JSON.parse(raw);
     const now = Date.now();
@@ -159,13 +169,27 @@ async function loadLlmCooldowns() {
 }
 
 async function saveLlmCooldowns() {
-  if (!llmCooldownsDirty || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  if (!llmCooldownsDirty) return;
   try {
     const now = Date.now();
     const pruned = {};
     for (const [k, until] of Object.entries(llmCooldowns)) {
       if (Number(until) > now) pruned[k] = Number(until);
     }
+    if (BBN_ADMIN_SECRET) {
+      await fetch(`${BBN_API_URL}/api/admin/tokens/llm_cooldowns`, {
+        method: 'PUT',
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ access_token: JSON.stringify(pruned) }),
+      });
+      llmCooldownsDirty = false;
+      return;
+    }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
     await fetch(`${SUPABASE_URL}/rest/v1/system_tokens?on_conflict=service`, {
       method: 'POST',
       signal: AbortSignal.timeout(10000),
@@ -187,7 +211,7 @@ async function saveLlmCooldowns() {
   }
 }
 
-// ── 33 RSS Feeds (Geopolitics, Macro, Crypto, AI, Corruption & Brazil 2026) ──────
+// ── 41 Feeds (33 News RSS + 8 Primary AI/Tech Research & White Paper Sources) ───
 const RSS_FEEDS = [
   { name: 'CNBC', url: 'https://www.cnbc.com/id/100727362/device/rss/rss.html' },
   { name: 'SCMP', url: 'https://www.scmp.com/rss/91/feed' },
@@ -222,6 +246,24 @@ const RSS_FEEDS = [
   { name: 'Radar AI Regulation & Capex', url: 'https://news.google.com/rss/search?q=when:24h+("AI+regulation"+OR+"regula%C3%A7%C3%A3o+de+IA"+OR+"PL+2.338"+OR+"AI+infrastructure"+OR+"Nvidia+tariffs")&hl=en-US&gl=US&ceid=US:en' },
   { name: 'Radar Corrupção & PF Brasil', url: 'https://news.google.com/rss/search?q=when:24h+(corrup%C3%A7%C3%A3o+OR+"Pol%C3%ADcia+Federal"+OR+"lavagem+de+dinheiro"+OR+fraude+OR+TCU+OR+PGR+OR+emendas+OR+desvio)&hl=pt-BR&gl=BR&ceid=BR:pt-419' },
   { name: 'Radar Global Corruption & Financial Crime', url: 'https://news.google.com/rss/search?q=when:24h+(corruption+OR+bribery+OR+"money+laundering"+OR+embezzlement+OR+"DOJ+fraud"+OR+"crypto+fraud")&hl=en-US&gl=US&ceid=US:en' },
+  // ── 8 Primary AI / Tech Research & White Paper Sources (BBN Research 80/20) ──
+  { name: 'HuggingFace Daily Papers', url: 'https://huggingface.co/api/daily_papers?limit=20', format: 'hf_papers', isPrimaryResearch: true },
+  { name: 'OpenAI Research', url: 'https://openai.com/news/rss.xml', isPrimaryResearch: true },
+  { name: 'Google DeepMind', url: 'https://deepmind.google/blog/rss.xml', isPrimaryResearch: true },
+  { name: 'Anthropic Research', url: 'https://news.google.com/rss/search?q=site:anthropic.com/research+OR+site:anthropic.com/news+when:7d&hl=en-US&gl=US&ceid=US:en', isPrimaryResearch: true },
+  { name: 'NVIDIA Newsroom', url: 'https://nvidianews.nvidia.com/releases.xml', isPrimaryResearch: true },
+  { name: 'Microsoft Research', url: 'https://www.microsoft.com/en-us/research/feed/', isPrimaryResearch: true },
+  { name: 'Google Research', url: 'https://research.google/blog/rss/', isPrimaryResearch: true },
+  { name: 'arXiv Hardware & Systems (cs.AR)', url: 'https://rss.arxiv.org/rss/cs.AR', isPrimaryResearch: true },
+];
+
+const PRIMARY_RESEARCH_KEYWORDS = [
+  'inference', 'quantization', 'chip', 'chips', 'cpu', 'gpu', 'tpu', 'npu', 'accelerator', 'semiconductor', 'silicon',
+  'data center', 'datacenter', 'memory', 'bandwidth', 'latency', 'throughput', 'energy', 'power', 'cooling',
+  'transformer', 'llm', 'reasoning', 'agent', 'agents', 'quantum', 'cryptograph', 'post-quantum', 'cybersecurity',
+  'open-source', 'open source', 'cost', 'efficiency', 'training', 'scaling', 'architecture', 'compiler', 'kernel',
+  'nvidia', 'intel', 'amd', 'tsmc', 'arm', 'qualcomm', 'broadcom', 'apple', 'google', 'deepmind', 'openai',
+  'anthropic', 'meta', 'microsoft', 'amazon', 'aws', 'oracle', 'deepseek', 'alibaba', 'qwen',
 ];
 
 const TIER1_DOMAINS = [
@@ -401,18 +443,77 @@ function parseRssOrAtom(xml, feedName) {
   return items;
 }
 
+function parseHfDailyPapers(jsonText, feedName) {
+  let arr;
+  try {
+    arr = JSON.parse(jsonText);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(arr)) return [];
+
+  const items = [];
+  for (const entry of arr) {
+    const p = entry?.paper || entry;
+    const paperId = String(p?.id || '').trim();
+    const title = String(p?.title || entry?.title || '').replace(/\s+/g, ' ').trim();
+    const summary = String(p?.summary || entry?.summary || '').replace(/\s+/g, ' ').trim();
+    if (!paperId || !title) continue;
+
+    const authors = Array.isArray(p?.authors)
+      ? p.authors.map((a) => a?.name).filter(Boolean).slice(0, 6).join(', ')
+      : '';
+    const org = String(entry?.organization?.fullname || entry?.organization?.name || p?.organization?.name || '').trim();
+    const upvotes = Number(p?.upvotes ?? entry?.upvotes) || 0;
+    const rawDate = entry?.submittedOnDailyAt || p?.publishedAt || new Date().toISOString();
+    const parsedDate = new Date(rawDate);
+    const pubDate = isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString();
+    const link = `https://arxiv.org/abs/${paperId}`;
+    const snippetMeta = [
+      org ? `Organization/Lab: ${org}` : '',
+      authors ? `Authors: ${authors}` : '',
+      upvotes > 0 ? `HuggingFace Community Upvotes: ${upvotes}` : '',
+      `arXiv ID: ${paperId}`,
+      summary,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    items.push({
+      title,
+      link,
+      cleanLink: link,
+      contentSnippet: snippetMeta.slice(0, 2200),
+      pubDate,
+      source: org ? `${feedName} (${org})` : feedName,
+      domain: 'arxiv.org',
+      isTier1: true,
+      isPrimaryResearch: true,
+      paperUpvotes: upvotes,
+      paperOrg: org,
+    });
+  }
+  return items;
+}
+
 async function fetchFeed(feed) {
   try {
     const res = await fetch(feed.url, {
       signal: AbortSignal.timeout(12000),
-      headers: { 'User-Agent': 'BBN-NewsBot/1.0 (+https://bbnews.cc)' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BBN-NewsBot/2.0; +https://bbnews.cc)' },
     });
     if (!res.ok) {
       console.warn(`[RSS] ${feed.name}: HTTP ${res.status}`);
       return { ok: false, name: feed.name, items: [] };
     }
-    const xml = await res.text();
-    const items = parseRssOrAtom(xml, feed.name);
+    const raw = await res.text();
+    const items = feed.format === 'hf_papers'
+      ? parseHfDailyPapers(raw, feed.name)
+      : parseRssOrAtom(raw, feed.name).map((it) => ({
+          ...it,
+          isPrimaryResearch: Boolean(feed.isPrimaryResearch),
+          isTier1: it.isTier1 || Boolean(feed.isPrimaryResearch),
+        }));
     return { ok: true, name: feed.name, items };
   } catch (err) {
     console.warn(`[RSS] ${feed.name}: failed (${err.message})`);
@@ -428,9 +529,17 @@ function calcPreScore(item, searchContext) {
     else if (ageInHours <= 3) score += 4;
     else if (ageInHours <= 6) score += 2;
     else if (ageInHours <= 12) score += 1;
+    else if (item.isPrimaryResearch && ageInHours <= 36) score += 2; // arXiv/lab releases arrive in daily batches
   }
   if (HIGH_IMPACT_KEYWORDS.some((kw) => searchContext.includes(kw))) score += 2;
   if (VIP_KEYWORDS.some((kw) => searchContext.includes(kw))) score += 2;
+  if (item.isPrimaryResearch) {
+    const researchHits = PRIMARY_RESEARCH_KEYWORDS.filter((kw) => searchContext.includes(kw)).length;
+    if (researchHits >= 3) score += 3;
+    else if (researchHits >= 1) score += 2;
+    if ((item.paperUpvotes || 0) >= 25) score += 2;
+    if (item.paperOrg) score += 1;
+  }
   if (item.isTier1) score += 1;
   return score;
 }
@@ -444,6 +553,18 @@ function filterAndRank(items) {
     seenLinks.add(item.cleanLink);
 
     const searchContext = `${item.title} ${item.contentSnippet}`.toLowerCase();
+    if (item.isPrimaryResearch) {
+      // Only let fresh (<= 48h) primary research items that clearly touch chips/AI infra/economics/security/big tech through
+      const ageHours = item.pubDate ? (Date.now() - new Date(item.pubDate).getTime()) / (1000 * 60 * 60) : 999;
+      if (ageHours > 48) continue;
+      const researchHits = PRIMARY_RESEARCH_KEYWORDS.filter((kw) => searchContext.includes(kw)).length;
+      if (researchHits < 2) continue;
+      const preScore = calcPreScore(item, searchContext);
+      if (preScore < 5) continue;
+      candidates.push({ ...item, preScore, isVip: false });
+      continue;
+    }
+
     const isVip = VIP_KEYWORDS.some((kw) => searchContext.includes(kw));
     const hasPrimary = PRIMARY_KEYWORDS.some((kw) => searchContext.includes(kw));
     const hasSec = SECONDARY_KEYWORDS.some((kw) => searchContext.includes(kw));
@@ -784,10 +905,45 @@ const COOKIE_PAYWALL_RE =
   /(cookie consent|accept all cookies|manage cookies|privacy preferences|we value your privacy|enable javascript to continue|please verify you are a human|subscribe to continue reading|already a subscriber\? sign in)/i;
 
 async function fetchFullArticleText(url, fallbackSnippet) {
-  if (JINA_KEYS.length === 0 || !/^https?:\/\//i.test(url)) return fallbackSnippet;
+  if (!/^https?:\/\//i.test(url)) return fallbackSnippet;
   try {
     const parsed = new URL(url);
     if (['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname)) return fallbackSnippet;
+
+    // Direct arXiv HTML full-paper reader (free, clean, captures Abstract + Method + Results + Limitations without PDF OCR or Jina credits!)
+    const arxivMatch = url.match(/^https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i);
+    if (arxivMatch) {
+      try {
+        const htmlUrl = `https://arxiv.org/html/${arxivMatch[1]}`;
+        const aRes = await fetch(htmlUrl, {
+          signal: AbortSignal.timeout(15000),
+          headers: { 'User-Agent': 'BBN-NewsBot/2.0 (+https://bbnews.cc)' },
+        });
+        if (aRes.ok) {
+          const rawHtml = await aRes.text();
+          const cleanedPaper = rawHtml
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<math[\s\S]*?<\/math>/gi, ' [formula] ')
+            .replace(/<table[\s\S]*?<\/table>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (cleanedPaper.length > 1000) {
+            // Keep opening (Abstract/Intro/Method/Results) + tail (Limitations/Conclusion) within 15,000 chars
+            const combined = cleanedPaper.length > 15000
+              ? `${cleanedPaper.slice(0, 11500)}\n\n[...]\n\n${cleanedPaper.slice(-3500)}`
+              : cleanedPaper;
+            console.log(`📄 [arXiv HTML] Loaded full paper text (${combined.length} chars) for ${arxivMatch[1]}`);
+            return combined;
+          }
+        }
+      } catch (axErr) {
+        console.warn(`[arXiv HTML] Fallback to Jina for ${arxivMatch[1]}: ${axErr.message}`);
+      }
+    }
+
+    if (JINA_KEYS.length === 0) return fallbackSnippet;
 
     for (let attempt = 0; attempt < JINA_KEYS.length; attempt++) {
       const keyIdx = (jinaKeyCursor + attempt) % JINA_KEYS.length;
@@ -953,6 +1109,7 @@ CURRENT LATE-2026 PRIORITY RADAR (treat concrete breaking developments in these 
 - Global Finance: Federal Reserve rate path (December hike expectations), U.S. Treasury Secretary & bond yields, ~11.8-11.9% average U.S. tariff inflation risks, oil-shock monetary tightening (e.g., India RBI rate moves), emerging-market capital outflows.
 - Crypto: Bitcoin spot ETF flows, stablecoin supply/exchange liquidity, U.S. Strategic Bitcoin Reserve House bill, CFTC leveraged retail rules, OCC GENIUS Act stablecoin rules (Jan 2027), exchange cyberattacks & Brazil Central Bank crypto rules (e.g., Mercado Bitcoin).
 - AI Regulation & Capex: Brazil PL 2.338/2023 (Chamber vote, copyright/voice/image), ANPD coordination, MEC AI guidelines, federal AI governance, global AI capex vs. ROI scrutiny.
+- Primary AI / Tech Research & White Papers (BBN Research): High-impact primary papers or lab releases (OpenAI, Google DeepMind, Anthropic, NVIDIA, Microsoft Research, Google Research, HuggingFace Daily Papers, arXiv cs.AR) that meaningfully cut AI inference/training costs, shift CPU/GPU/chip economics, advance quantum/post-quantum cryptography, or disrupt Big Tech cloud/semiconductor value chains. STRICT FILTER FOR PAPERS: score 8+ ONLY for genuine industry/commercial breakthroughs with clear value-chain implications — score <= 5 for narrow academic benchmarks, incremental tweaks, or papers that merely mention a Big Tech company's hardware as a routine test tool (incidental mention is NOT news).
 - Corruption & Financial Crime (Brazil & Global): Major anti-corruption operations (Polícia Federal, TCU, CGU, PGR, STF), public-funds embezzlement/budget amendments (emendas), large-scale banking/pension/crypto fraud, money laundering (AML), DOJ/SEC bribery & sanctions-evasion indictments (score 8+ only for major systemic/high-value/high-office cases, not minor local police blotters).
 
 ALREADY PUBLISHED HEADLINES (last 48h — DO NOT duplicate any of these events):
@@ -1004,6 +1161,17 @@ function buildEditorialPrompt(item, fullText, lang) {
   const langName = isPt ? 'PORTUGUESE (PT-BR, natural Brazilian financial journalism)' : 'ENGLISH-US (natural financial wire journalism)';
   const todayIso = new Date().toISOString().split('T')[0];
 
+  const primaryResearchRules = item.isPrimaryResearch
+    ? `
+PRIMARY RESEARCH / WHITE PAPER EDITORIAL MODE (BBN RESEARCH — MANDATORY):
+A. HIGH-CTR FACTUAL HOOK (ZERO FABRICATED QUOTES, ZERO INVESTMENT ADVICE): Write a sharp, magnetic, Bloomberg/WSJ-grade headline and hook that makes tech and market readers want to click ("why this technical breakthrough matters for chip/cloud/AI economics"), while staying 100% faithful to what the paper/announcement actually proves. NEVER invent quotes or exaggerate claims.
+B. EVIDENCE-BASED VALUE-CHAIN ANALYSIS (NO HARDCODED COMPANY SHORTCUTS): In "scenario" and "insight", examine who in the technology value chain (chipmakers, cloud hyperscalers, AI labs, hardware suppliers, or incumbents) could gain or face pressure IF the method scales — strictly backed by concrete evidence from the paper (authors, affiliations, hardware/architecture tested, real product overlap). A company merely used as a test benchmark tool is NOT a beneficiary.
+C. PROVEN VS. CLAIMED & LIMITATIONS: Explicitly distinguish demonstrated benchmark/experimental results from author projections, state the maturity stage (lab prototype vs. production), and include concrete limitations or adoption hurdles.
+D. CONFLICT OF INTEREST DISCLOSURE: If the primary source is published by a commercial company itself (e.g., NVIDIA, OpenAI, Google DeepMind, Anthropic, Microsoft), explicitly disclose that the findings come from the company's own research/announcement and await independent verification.
+E. ZERO FINANCIAL ADVICE (HARD RED LINE): NEVER use phrases like "buy", "sell", "strong buy", "price target", "guaranteed return", "will surge", "get in early", "compre", "venda", "vai disparar", or "oportunidade imperdível". End the final paragraph of "insight" with this exact italic disclaimer: ${isPt ? '*(Nota editorial: Conteúdo jornalístico e analítico com fins informativos — não constitui recomendação de investimento.)*' : '*(Editorial note: Informational journalism and market-structure analysis only — not investment advice.)*'}
+`
+    : '';
+
   return `You are the Senior Editor-in-Chief of BBN (Bitcoin Brasil News).
 Write a comprehensive, in-depth, **100% original analytical news brief** based strictly on the verified facts and numbers in the RAW NEWS DATA below.
 TODAY'S DATE: ${todayIso}.
@@ -1016,7 +1184,7 @@ CRITICAL EDITORIAL, FACT-CHECKING & ANTI-PLAGIARISM RULES (VIOLATION = FAILURE):
 5. CREDIT PRIMARY DATA SOURCES & CAPTURE ALL HIGH-VALUE METRICS: Explicitly attribute primary data providers named in the source (e.g., Glassnode, SoSoValue, LSEG Lipper, 21Shares, UBS, Reuters, Fed, Treasury) across "data_figures" and prose. Never omit major on-chain, ETF, stablecoin, or leverage metrics from the second half of the source.
 6. QUOTES MUST BE NAMED INTERVIEWEES ONLY: In "quote_text", ONLY quote a short direct statement from a **named interviewee, executive, analyst, or official** present in the source, ALWAYS including their **full name and role/organization** (e.g., '"..." — Ricardo Dantas, CEO of Foxbit'). NEVER copy the reporter's own narration as a quote and NEVER leave a quote anonymous. If no named interviewee quote exists, return '${isPt ? 'Não se aplica.' : 'Not applicable.'}'.
 7. NO RAW URLs OR "Source:" LINES: Do not include raw URLs or "Source:"/"Fonte:" boilerplate. Use **bold** markdown inside paragraphs (never inside headline) to highlight key numbers, primary data providers, and macro/crypto terms.
-8. CLOSE WITH "WHAT TO WATCH" & NEVER FORCE BITCOIN: In "insight", write sharp, original editorial analysis strictly about the ACTUAL topic of the story (helping the reader grasp why it matters, second-order consequences, strategic winners/losers, and real-world risks). ONLY discuss Bitcoin, crypto, or stablecoins when the story is genuinely about crypto, monetary liquidity, sanctions/capital controls, or broad financial risk assets — NEVER write forced robotic bridges like "Although this news does not directly mention Bitcoin..." / "Embora a notícia em si não mencione diretamente o Bitcoin...". Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts directly relevant to the story.
+8. CLOSE WITH "WHAT TO WATCH" & NEVER FORCE BITCOIN: In "insight", write sharp, original editorial analysis strictly about the ACTUAL topic of the story (helping the reader grasp why it matters, second-order consequences, strategic winners/losers, and real-world risks). ONLY discuss Bitcoin, crypto, or stablecoins when the story is genuinely about crypto, monetary liquidity, sanctions/capital controls, or broad financial risk assets — NEVER write forced robotic bridges like "Although this news does not directly mention Bitcoin..." / "Embora a notícia em si não mencione diretamente o Bitcoin...". Close the final paragraph with concrete **${isPt ? 'O que observar' : 'What to watch'}** catalysts directly relevant to the story.${primaryResearchRules}
 
 LANGUAGE: ALL fields (except "image_headline", "wikimedia_query", "wikimedia_fallback_query", "subject_type", "pexels_query") MUST be written strictly in ${langName}.
 
@@ -1506,6 +1674,8 @@ async function main() {
   // 4. Load persistent 2h LLM cooldowns + paid slot timer & init image renderer
   await loadLlmCooldowns();
   let publishedCount = 0;
+  let researchPublishedCount = 0;
+  const MAX_RESEARCH_PER_RUN = parseInt(process.env.BBN_MAX_RESEARCH_PER_RUN || '1', 10);
   let lastPaidOpenRouterTs = await getLastPaidOpenRouterTs();
   let imageRenderer = await createImageRenderer();
   if (imageRenderer) {
@@ -1531,6 +1701,7 @@ async function main() {
   try {
     for (const item of freshCandidates) {
       if (publishedCount >= MAX_PUBLISH) break;
+      if (item.isPrimaryResearch && researchPublishedCount >= MAX_RESEARCH_PER_RUN) continue;
 
       // Re-check Layer 1 against articles already published earlier in THIS SAME run
       const intraRunSim = findMostSimilarLocal(item.title, recentHeadlines48h);
@@ -1596,16 +1767,51 @@ async function main() {
         const cleanEnHeadline = String(enEd.headline || analysis.headline || item.title).replace(/\*\*/g, '').trim();
         const cleanPtHeadline = String(ptEd.headline || cleanEnHeadline).replace(/\*\*/g, '').trim();
 
-        // Guard against cookie-consent / paywall / blocked / AI refusal garbage ever reaching the site or social media
+        // Guard against cookie-consent / paywall / blocked / AI refusal / empty "Not applicable" / "Não se aplica" garbage
+        const PLACEHOLDER_ONLY_RE =
+          /^(?:not\s+applicable|n[ãa]o\s+se\s+aplica|n\/a|none|null|undefined|untitled|sem\s+t[íi]tulo|sem\s+conte[úu]do|no\s+content|empty|tbd)[\s.!?:;-]*$/i;
         const GARBAGE_HEADLINE_RE =
           /(cookie consent|not financial news|enable javascript|access denied|subscribe to read|no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|no news content|missing article|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|no article content|blocked by paywall|website security verification|security verification hinders|verify you are human|just a moment|cloudflare|captcha|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|conte[úu]do indispon[íi]vel|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i;
+        const cleanRealText = (v) =>
+          String(v || '')
+            .replace(/^#{1,6}\s+.*$/gm, '')
+            .replace(/\b(?:not\s+applicable|n[ãa]o\s+se\s+aplica|n\/a)\b\.?/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const isSubstantiveEditorial = (ed, hl) => {
+          if (!hl || hl.length < 18 || PLACEHOLDER_ONLY_RE.test(hl) || GARBAGE_HEADLINE_RE.test(hl)) return false;
+          const lead = cleanRealText(ed?.article_lead);
+          const scenario = cleanRealText(ed?.scenario);
+          const insight = cleanRealText(ed?.insight);
+          const summary = cleanRealText(ed?.summary || ed?.hook);
+          const totalProse = lead.length + scenario.length + insight.length;
+          if (lead.length < 120 || summary.length < 40 || totalProse < 300) return false;
+          if (GARBAGE_HEADLINE_RE.test(lead.slice(0, 200))) return false;
+          return true;
+        };
+
         const rawImageHeadline = String(enEd.image_headline || '').trim();
         if (
-          GARBAGE_HEADLINE_RE.test(cleanEnHeadline) ||
-          GARBAGE_HEADLINE_RE.test(cleanPtHeadline) ||
+          !isSubstantiveEditorial(enEd, cleanEnHeadline) ||
+          !isSubstantiveEditorial(ptEd, cleanPtHeadline) ||
+          PLACEHOLDER_ONLY_RE.test(rawImageHeadline) ||
           GARBAGE_HEADLINE_RE.test(rawImageHeadline)
         ) {
-          console.warn(`🗑️ [Guard] Rejected paywall/cookie/blocked/AI-error garbage article: "${cleanEnHeadline}"`);
+          console.warn(
+            `🗑️ [Guard] Rejected empty/placeholder/garbage article: EN="${cleanEnHeadline.slice(0, 60)}" (lead=${cleanRealText(enEd?.article_lead).length}c) | PT="${cleanPtHeadline.slice(0, 60)}" (lead=${cleanRealText(ptEd?.article_lead).length}c)`
+          );
+          continue;
+        }
+
+        // Financial-advice compliance guardrail for primary research articles (FR-P05 / Section 10.3)
+        const FINANCIAL_ADVICE_RE =
+          /\b(strong buy|buy now|guaranteed return|price target of|you should buy|we recommend buying|can't-miss stock|oportunidade imperd[íi]vel|compre agora|recomendamos comprar|retorno garantido)\b/i;
+        if (
+          item.isPrimaryResearch &&
+          (FINANCIAL_ADVICE_RE.test(`${cleanEnHeadline} ${enEd.summary || ''} ${enEd.insight || ''}`) ||
+            FINANCIAL_ADVICE_RE.test(`${cleanPtHeadline} ${ptEd.summary || ''} ${ptEd.insight || ''}`))
+        ) {
+          console.warn(`🚫 [Guard] Blocked primary research draft containing investment-advice phrasing: "${cleanEnHeadline.slice(0, 60)}"`);
           continue;
         }
 
@@ -1738,7 +1944,15 @@ async function main() {
           }
         }
 
-        // 8. Insert into Supabase FIRST so bbnews.cc/en/news/<slug> + Cloudflare OG Worker are 100% live BEFORE social crawlers (Threads/Meta) fetch the URL!
+        const ensureResearchTag = (rawTag) => {
+          const base = String(rawTag || '#AI #TechMarkets').trim();
+          if (!item.isPrimaryResearch) return base;
+          return /#BBNResearch\b/i.test(base) ? base : `#BBNResearch ${base}`;
+        };
+        const enTagsFinal = ensureResearchTag(enEd.tag || analysis.tags || '#Bitcoin #Geopolitics');
+        const ptTagsFinal = ensureResearchTag(ptEd.tag || enTagsFinal);
+
+        // 8. Insert into D1 FIRST so bbnews.cc/en/news/<slug> + Cloudflare OG Worker are 100% live BEFORE social crawlers (Threads/Meta) fetch the URL!
         const enRaw = {
           headline: cleanEnHeadline,
           title: cleanEnHeadline,
@@ -1752,7 +1966,7 @@ async function main() {
           market_reaction: enEd.market_reaction || 'Not applicable.',
           conteudo_blog: assembleFallbackMarkdown(enEd, item, 'en'),
           content: assembleFallbackMarkdown(enEd, item, 'en'),
-          tag: enEd.tag || analysis.tags || '#Bitcoin #Geopolitics',
+          tag: enTagsFinal,
           source_url: item.link,
           link: item.link,
           source_name: item.source,
@@ -1774,7 +1988,7 @@ async function main() {
           market_reaction: ptEd.market_reaction || 'Não se aplica.',
           conteudo_blog: assembleFallbackMarkdown(ptEd, item, 'pt'),
           content: assembleFallbackMarkdown(ptEd, item, 'pt'),
-          tag: ptEd.tag || enRaw.tag,
+          tag: ptTagsFinal,
           source_url: item.link,
           link: item.link,
           source_name: item.source,
@@ -1834,7 +2048,7 @@ async function main() {
               accessToken: postPulseToken,
               headline: cleanEnHeadline,
               summary: enEd.summary || enEd.hook || cleanEnHeadline,
-              tag: enEd.tag || analysis.tags || '#Bitcoin #Crypto',
+              tag: enTagsFinal,
               articleUrl: enArticleUrl,
               imageUrl: imgPostUrl,
               videoUrl: reelVideoUrl,
@@ -1860,6 +2074,7 @@ async function main() {
         }
 
         publishedCount++;
+        if (item.isPrimaryResearch) researchPublishedCount++;
         stats.published.push({
           enHeadline: enRaw.headline,
           ptHeadline: ptRaw.headline,
