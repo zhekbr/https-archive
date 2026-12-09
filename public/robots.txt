@@ -3,18 +3,24 @@
 # ==========================================
 User-agent: Googlebot
 Allow: /
+Allow: /api/articles
+
 User-agent: Googlebot-News
 Allow: /
+Allow: /api/articles
+
 User-agent: Googlebot-Image
 Allow: /
 
 User-agent: *
 Allow: /
-
+Allow: /api/articles
 Disallow: /admin/
-Disallow: /api/
-Disallow: /_next/      
+Disallow: /api/admin/
+Disallow: /api/votes
+Disallow: /_next/
 Disallow: /assets/fonts/
 
 Sitemap: https://bbnews.cc/sitemap.xml
 Sitemap: https://bbnews.cc/feed.xml
+Sitemap: https://bbnews.cc/feed-pt.xml

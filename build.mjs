@@ -861,6 +861,12 @@ function generateTagArchivePage(tagEntry, template, lang, groupedTags, topTags, 
 
   let html = template;
   html = html.replace(/\{\{HTML_LANG\}\}/g, () => dict.htmlLang);
+  if (tagEntry.articles.length < 5) {
+    html = html.replace(
+      /<meta name="robots" content="[^"]*">/,
+      '<meta name="robots" content="noindex, follow">'
+    );
+  }
   html = html.replace(/\{\{PAGE_TITLE\}\}/g, () => esc(pageTitle));
   html = html.replace(/\{\{PAGE_DESCRIPTION\}\}/g, () => esc(pageDesc));
   html = html.replace(/\{\{CANONICAL_URL\}\}/g, () => canonicalUrl);
@@ -1104,6 +1110,7 @@ function generateHomePage(articles, template, lang = 'en', tagCloudHtml = '') {
   html = html.replace(/\{\{BASE_URL\}\}/g, () => CONFIG.baseUrl);
   html = html.replace(/\{\{LOCALE\}\}/g, () => lang);
   html = html.replace(/\{\{ARTICLE_INDEX\}\}/g, () => articleIndex);
+  html = html.replace(/\{\{SEO_ARTICLE_LIST\}\}/g, () => articleIndex);
   html = html.replace(/\{\{TAG_CLOUD\}\}/g, () => '');
   html = html.replace(/\{\{FILTERS\}\}/g, () => '');
   html = html.replace(/\{\{BBN_CONFIG\}\}/g, () => bbnConfig);
@@ -1395,7 +1402,8 @@ function generateSitemap(enArticles, ptArticles, baseUrl, enTagsMap = new Map(),
   const enNewsEntries = buildNewsEntries(enArticles, 'en');
   const ptNewsEntries = buildNewsEntries(ptArticles, 'pt');
 
-  // Tag archive entries
+  // Tag archive entries (only indexable hub tags with >= 5 articles to avoid thin-content crawl bloat)
+  const MIN_TAG_ARTICLES_FOR_SITEMAP = 5;
   const buildTagEntries = (tagMap, lang, otherTagMap) => {
     const isEn = lang === 'en';
     const thisHreflang = isEn ? 'en' : 'pt-BR';
@@ -1404,14 +1412,20 @@ function generateSitemap(enArticles, ptArticles, baseUrl, enTagsMap = new Map(),
 
     let tagXml = '';
     for (const [tagSlug, tagEntry] of tagMap) {
+      if (!tagEntry || (tagEntry.articles?.length || 0) < MIN_TAG_ARTICLES_FOR_SITEMAP) continue;
       const tagUrl = `${baseUrl}/${lang}/tag/${tagSlug}`;
+      const otherEntry = otherTagMap ? otherTagMap.get(tagSlug) : null;
+      const hasOtherIndexable = Boolean(otherEntry && (otherEntry.articles?.length || 0) >= MIN_TAG_ARTICLES_FOR_SITEMAP);
+
       let alternateLinkBlock = '';
-      if (otherTagMap && otherTagMap.has(tagSlug)) {
+      if (hasOtherIndexable) {
         const otherUrl = `${baseUrl}/${otherLang}/tag/${tagSlug}`;
         alternateLinkBlock += `\n    <xhtml:link rel="alternate" hreflang="${otherHreflang}" href="${otherUrl}" />`;
       }
       alternateLinkBlock += `\n    <xhtml:link rel="alternate" hreflang="${thisHreflang}" href="${tagUrl}" />`;
-      alternateLinkBlock += `\n    <xhtml:link rel="alternate" hreflang="x-default" href="${baseUrl}/en/tag/${tagSlug}" />`;
+      // Only point x-default to /en/tag/<slug> if that EN tag actually exists and is indexable (fixes phantom 404 hreflangs)
+      const xDefaultUrl = isEn ? tagUrl : (hasOtherIndexable ? `${baseUrl}/en/tag/${tagSlug}` : tagUrl);
+      alternateLinkBlock += `\n    <xhtml:link rel="alternate" hreflang="x-default" href="${xDefaultUrl}" />`;
 
       tagXml += `
   <url>
@@ -1774,25 +1788,24 @@ async function build() {
     ensureDir(archiveDir);
     writeFileSync(join(archiveDir, 'index.html'), archiveHtml, 'utf-8');
 
-    // C. Tag Archive Pages (/lang/tag/[slug]/index.html)
+    // C. Tag Archive Pages (/lang/tag/[slug].html — clean 200 without trailing-slash redirect on Cloudflare)
     let tagsBuilt = 0;
     const tagBaseDir = resolve(locDir, 'tag');
     for (const [tagSlug, tagEntry] of currentTagMap) {
       const safeTagSlug = sanitizeSlug(tagSlug);
       if (!safeTagSlug) continue;
-      const tagDir = resolve(tagBaseDir, safeTagSlug);
-      if (!tagDir.startsWith(tagBaseDir + sep)) {
+      const tagFile = resolve(tagBaseDir, `${safeTagSlug}.html`);
+      if (!tagFile.startsWith(tagBaseDir + sep)) {
         console.warn(`⚠️ Skipping unsafe tag slug outside build directory: ${tagSlug}`);
         continue;
       }
       const tagPageHtml = generateTagArchivePage(tagEntry, tagTemplate, lang, groupedTags, topTags, otherTagMap);
-      ensureDir(tagDir);
-      writeFileSync(join(tagDir, 'index.html'), tagPageHtml, 'utf-8');
+      writeFileSync(tagFile, tagPageHtml, 'utf-8');
       tagsBuilt++;
     }
     console.log(`🏷️  Generated ${tagsBuilt} tag archive pages for /${lang}/tag/`);
 
-    // D. Regional Archive Pages (/pt/regiao/[slug]/index.html or /en/region/[slug]/index.html)
+    // D. Regional Archive Pages (/pt/regiao/[slug].html or /en/region/[slug].html)
     const regionPrefix = lang === 'pt' ? 'regiao' : 'region';
     const regionBaseDir = join(locDir, regionPrefix);
     ensureDir(regionBaseDir);
@@ -1812,13 +1825,10 @@ async function build() {
         otherTagMap
       );
 
-      const regDir = join(regionBaseDir, regSlug);
-      ensureDir(regDir);
-      writeFileSync(join(regDir, 'index.html'), regionPageHtml, 'utf-8');
+      writeFileSync(join(regionBaseDir, `${regSlug}.html`), regionPageHtml, 'utf-8');
       regionsBuilt++;
     }
     console.log(`🌍 Generated ${regionsBuilt} regional archive pages for /${lang}/${regionPrefix}/`);
-    console.log(`🏷️  Generated ${tagsBuilt} tag archive pages for /${lang}/tag/`);
 
     // D. Privacy Policy Pages (/en/privacy.html, /en/privacy/index.html)
     let privHtml = privacyTemplate;
@@ -1856,23 +1866,21 @@ async function build() {
     ensureDir(privDir);
     writeFileSync(join(privDir, 'index.html'), privHtml, 'utf-8');
 
-    // E. Article Pages (/lang/news/[slug].html & /lang/news/[slug]/index.html)
+    // E. Article Pages (/lang/news/[slug].html — clean 200 without trailing-slash redirect on Cloudflare)
     let articlesBuilt = 0;
     const newsBaseDir = resolve(locDir, 'news');
     for (const post of articles) {
       const safePostSlug = sanitizeSlug(post.slug);
       if (!safePostSlug) continue;
-      const artCleanDir = resolve(newsBaseDir, safePostSlug);
-      if (!artCleanDir.startsWith(newsBaseDir + sep)) {
+      const artFile = resolve(newsBaseDir, `${safePostSlug}.html`);
+      if (!artFile.startsWith(newsBaseDir + sep)) {
         console.warn(`⚠️ Skipping unsafe article slug outside build directory: ${post.slug}`);
         continue;
       }
       post.slug = safePostSlug;
       const artHtml = generateArticlePage(post, articleTemplate, lang);
 
-      // Clean directory-based URL structure for native server resolution
-      ensureDir(artCleanDir);
-      writeFileSync(join(artCleanDir, 'index.html'), artHtml, 'utf-8');
+      writeFileSync(artFile, artHtml, 'utf-8');
 
       articlesBuilt++;
     }
@@ -2011,21 +2019,19 @@ map $http_accept_language $preferred_lang {
 `;
   writeFileSync(join(DIST_DIR, '_headers'), cfHeaders, 'utf-8');
 
-  // Cloudflare Pages / Workers Static Assets _redirects:
-  // Use clean directory targets (/en/, /pt/) without `/index.html` so Cloudflare never flags a `.html`/`/index` strip loop.
-  // 200 rewrites ONLY run when no static pre-rendered file exists at that path.
-  const cfRedirects = `/en/news/* /en/ 200
-/pt/news/* /pt/ 200
-/en/tag/* /en/ 200
-/pt/tag/* /pt/ 200
-/en/region/* /en/ 200
-/pt/regiao/* /pt/ 200
-/news/* /en/news/:splat 301
+  // Cloudflare Workers Static Assets _redirects:
+  // CRITICAL: Do NOT add `200` wildcard rewrites for /en/news/*, /pt/news/*, /en/tag/*, /pt/tag/*,
+  // /en/region/*, or /pt/regiao/* here — in Cloudflare Workers Static Assets, `200` proxy rewrites
+  // override pre-rendered static HTML files and serve the empty homepage shell to Googlebot!
+  // Dynamic newly-published D1 articles (/en/news/* and /pt/news/*) are SSR-rendered at the edge
+  // by `bbn-og-tags` (`cloudflare-og-worker.js`) when not yet present in static `dist/`.
+  const cfRedirects = `/news/* /en/news/:splat 301
+/noticia/* /pt/news/:splat 301
 /archive /en/archive 301
 /privacy /en/privacy 301
 `;
   writeFileSync(join(DIST_DIR, '_redirects'), cfRedirects, 'utf-8');
-  console.log('☁️  Generated dist/_headers & dist/_redirects (Cloudflare Pages ready)');
+  console.log('☁️  Generated dist/_headers & dist/_redirects (Cloudflare Workers Static Assets SEO-safe)');
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
   console.log('');
