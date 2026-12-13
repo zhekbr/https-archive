@@ -1014,22 +1014,62 @@ async function supabaseRequest(path, options = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function bbnAdminRequest(path, options = {}) {
-  const res = await fetch(`${BBN_API_URL}${path}`, {
-    ...options,
-    signal: AbortSignal.timeout(25000),
-    headers: {
-      'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`BBN D1 API ${options.method || 'GET'} ${path} -> HTTP ${res.status}: ${text.slice(0, 200)}`);
+function toTextField(val, fallback = '') {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === 'string') return val.trim() || fallback;
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) {
+    const items = val.map((v) => toTextField(v, '')).filter(Boolean);
+    return items.length > 0 ? items.map((s) => (s.startsWith('-') ? s : `- ${s}`)).join('\n') : fallback;
   }
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
+  if (typeof val === 'object') {
+    const parts = Object.entries(val)
+      .map(([k, v]) => {
+        const s = toTextField(v, '');
+        return s ? `${k}: ${s}` : '';
+      })
+      .filter(Boolean);
+    return parts.join('\n') || fallback;
+  }
+  return fallback;
+}
+
+async function bbnAdminRequest(path, options = {}, retries = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(`${BBN_API_URL}${path}`, {
+        ...options,
+        signal: AbortSignal.timeout(25000),
+        headers: {
+          'Authorization': `Bearer ${BBN_ADMIN_SECRET}`,
+          'Content-Type': 'application/json',
+          ...(options.headers || {}),
+        },
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        const err = new Error(`BBN D1 API ${options.method || 'GET'} ${path} -> HTTP ${res.status}: ${text.slice(0, 260)}`);
+        if ([500, 502, 503, 504].includes(res.status) && attempt < retries) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+      const text = await res.text();
+      return text ? JSON.parse(text) : null;
+    } catch (err) {
+      lastErr = err;
+      const isTransient = /HTTP (500|502|503|504)|timeout|ECONNRESET|fetch failed/i.test(String(err?.message || ''));
+      if (isTransient && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 async function getSupabaseTableColumns(table) {
@@ -1215,9 +1255,12 @@ Content: ${fullText}`;
 
 function assembleFallbackMarkdown(ed, _item, lang) {
   const isPt = lang === 'pt';
-  const parts = [ed.article_lead];
-  if (ed.scenario) parts.push(`## ${isPt ? 'O Cenário' : 'The Scenario'}\n\n${ed.scenario}`);
-  if (ed.insight) parts.push(`## ${isPt ? 'Análise BBN' : 'BBN Insight'}\n\n${ed.insight}`);
+  const lead = toTextField(ed.article_lead, '');
+  const scenario = toTextField(ed.scenario, '');
+  const insight = toTextField(ed.insight, '');
+  const parts = [lead];
+  if (scenario) parts.push(`## ${isPt ? 'O Cenário' : 'The Scenario'}\n\n${scenario}`);
+  if (insight) parts.push(`## ${isPt ? 'Análise BBN' : 'BBN Insight'}\n\n${insight}`);
   return parts.filter(Boolean).join('\n\n');
 }
 
@@ -1956,17 +1999,17 @@ async function main() {
         const enRaw = {
           headline: cleanEnHeadline,
           title: cleanEnHeadline,
-          hook: enEd.hook || analysis.hook || '',
-          summary: enEd.summary || '',
-          article_lead: enEd.article_lead || '',
-          data_figures: enEd.data_figures || 'Not applicable.',
-          scenario: enEd.scenario || '',
-          quote_text: enEd.quote_text || 'Not applicable.',
-          insight: enEd.insight || '',
-          market_reaction: enEd.market_reaction || 'Not applicable.',
+          hook: toTextField(enEd.hook || analysis.hook, ''),
+          summary: toTextField(enEd.summary, ''),
+          article_lead: toTextField(enEd.article_lead, ''),
+          data_figures: toTextField(enEd.data_figures, 'Not applicable.'),
+          scenario: toTextField(enEd.scenario, ''),
+          quote_text: toTextField(enEd.quote_text, 'Not applicable.'),
+          insight: toTextField(enEd.insight, ''),
+          market_reaction: toTextField(enEd.market_reaction, 'Not applicable.'),
           conteudo_blog: assembleFallbackMarkdown(enEd, item, 'en'),
           content: assembleFallbackMarkdown(enEd, item, 'en'),
-          tag: enTagsFinal,
+          tag: toTextField(enTagsFinal, '#Bitcoin #Geopolitics'),
           source_url: item.link,
           link: item.link,
           source_name: item.source,
@@ -1978,17 +2021,17 @@ async function main() {
         const ptRaw = {
           headline: cleanPtHeadline,
           title: cleanPtHeadline,
-          hook: ptEd.hook || '',
-          summary: ptEd.summary || '',
-          article_lead: ptEd.article_lead || '',
-          data_figures: ptEd.data_figures || 'Não se aplica.',
-          scenario: ptEd.scenario || '',
-          quote_text: ptEd.quote_text || 'Não se aplica.',
-          insight: ptEd.insight || '',
-          market_reaction: ptEd.market_reaction || 'Não se aplica.',
+          hook: toTextField(ptEd.hook, ''),
+          summary: toTextField(ptEd.summary, ''),
+          article_lead: toTextField(ptEd.article_lead, ''),
+          data_figures: toTextField(ptEd.data_figures, 'Não se aplica.'),
+          scenario: toTextField(ptEd.scenario, ''),
+          quote_text: toTextField(ptEd.quote_text, 'Não se aplica.'),
+          insight: toTextField(ptEd.insight, ''),
+          market_reaction: toTextField(ptEd.market_reaction, 'Não se aplica.'),
           conteudo_blog: assembleFallbackMarkdown(ptEd, item, 'pt'),
           content: assembleFallbackMarkdown(ptEd, item, 'pt'),
-          tag: ptTagsFinal,
+          tag: toTextField(ptTagsFinal, '#Bitcoin #Geopolitica'),
           source_url: item.link,
           link: item.link,
           source_name: item.source,
