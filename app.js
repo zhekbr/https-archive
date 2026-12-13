@@ -470,6 +470,41 @@ function renderArticle(post) {
   const tagsHtml = formatTagPillsHtml(post.parsedTags || post.tag || post.tags, locale);
 
   const articleSlug = String(post._slug || post.slug || '').trim();
+  const currentTagSlugs = new Set(parseTags(post.parsedTags || post.tag || post.tags).map(t => t.slug));
+  const pool = Object.values(slugMap || {})
+    .filter(p => p && p.slug && p.slug !== articleSlug && p.title)
+    .sort((a, b) => new Date(b.time || 0) - new Date(a.time || 0))
+    .slice(0, 48);
+  const scoredRelated = pool.map(p => {
+    const pTags = parseTags(p.parsedTags || p.tag || p.tags);
+    const overlap = pTags.reduce((acc, t) => acc + (currentTagSlugs.has(t.slug) ? 1 : 0), 0);
+    return { slug: p.slug, title: p.title, tagLabel: pTags[0]?.label ? `#${pTags[0].label}` : 'Breaking', overlap };
+  }).sort((a, b) => b.overlap - a.overlap).slice(0, 6);
+
+  const isPt = locale === 'pt';
+  const relatedHeading = isPt ? 'LEIA TAMBÉM NO BBN' : 'MORE FROM BBN';
+  const readMoreLabel = isPt ? 'Ler →' : 'Read →';
+  const relatedHtml = scoredRelated.length > 0
+    ? `
+      <section class="related-news-section" aria-label="${relatedHeading}">
+        <div class="related-news-header">
+          <span class="related-news-label">── ${relatedHeading}</span>
+          <a class="related-news-all" href="/${locale}/archive" onclick="event.preventDefault(); goArchive()">${isPt ? 'Ver tudo →' : 'All news →'}</a>
+        </div>
+        <div class="related-news-grid">
+          ${scoredRelated.map(rel => `
+            <a class="related-news-card" href="/${locale}/news/${esc(rel.slug)}" onclick="event.preventDefault(); goArticle('${esc(rel.slug)}')">
+              <div class="related-news-title">${esc(rel.title)}</div>
+              <div class="related-news-meta">
+                <span>${esc(rel.tagLabel)}</span>
+                <span class="related-news-cta">${readMoreLabel}</span>
+              </div>
+            </a>
+          `).join('')}
+        </div>
+      </section>`
+    : '';
+
   container.innerHTML = `
     <div class="article-breadcrumb">
       <span class="breadcrumb-home" onclick="goHome()">BBN</span>
@@ -481,7 +516,8 @@ function renderArticle(post) {
     <hr class="article-divider">
     <div class="article-body">${bodyHtml}</div>
     ${tagsHtml}
-    <div style="margin-top:2.5rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;">
+    ${relatedHtml}
+    <div style="margin-top:2rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;">
       ${sourceBtn}
       <button class="article-back-btn" onclick="goHome()">${locale === 'pt' ? '← Voltar às notícias' : '← Back to news'}</button>
     </div>
@@ -1042,11 +1078,14 @@ function isValidClientArticle(item) {
     .replace(/\*\*Fonte:\*\*[\s\S]*$/i, '')
     .replace(/Source:[\s\S]*$/i, '')
     .replace(/Fonte:[\s\S]*$/i, '')
+    .replace(/^#{1,6}\s+.*$/gm, '')
+    .replace(/\b(?:not\s+applicable|n[ãa]o\s+se\s+aplica|n\/a)\b\.?/gi, '')
     .replace(/https?:\/\/[^\s]+/gi, '')
     .replace(/[#*\[\]()_`>-]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 
-  if (!stripped || stripped.length < 25) {
+  if (!stripped || stripped.length < 80) {
     return false;
   }
 
@@ -1059,12 +1098,19 @@ function isValidClientArticle(item) {
   }
 
   const lowerTitle = rawTitle.toLowerCase();
-  if (!rawTitle || lowerTitle === 'untitled' || lowerTitle === 'sem título' || lowerTitle === 'sem titulo') {
+  if (
+    !rawTitle ||
+    rawTitle.length < 15 ||
+    lowerTitle === 'untitled' ||
+    lowerTitle === 'sem título' ||
+    lowerTitle === 'sem titulo' ||
+    /^(?:not\s+applicable|n[ãa]o\s+se\s+aplica|n\/a|none|null|undefined)[\s.!?:;-]*$/i.test(rawTitle)
+  ) {
     return false;
   }
 
   // Reject AI refusal/error placeholders or scraped paywall/cookie/blocked banners
-  if (/(no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|cookie consent|not financial news|enable javascript|access denied|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i.test(rawTitle)) {
+  if (/(no usable news data|for article generation|cannot generate|unable to generate|insufficient (news|data|information)|cookie consent|not financial news|enable javascript|access denied|data unavailable|content blocked|article blocked|article unavailable|content unavailable|unable to access|source unavailable|website security verification|security verification hinders|verify you are human|sem dados utiliz[áa]veis|n[ãa]o foi poss[íi]vel gerar|dados indispon[íi]veis|conte[úu]do bloqueado|artigo bloqueado)/i.test(rawTitle)) {
     return false;
   }
 

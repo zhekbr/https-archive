@@ -393,6 +393,30 @@ function stripMarkdown(text) {
     .trim();
 }
 
+const UTM_SOURCE_BY_PLATFORM = {
+  X_TWITTER: 'twitter',
+  THREADS: 'threads',
+  FACEBOOK: 'facebook',
+  INSTAGRAM: 'instagram',
+  TIK_TOK: 'tiktok',
+};
+
+function buildTrackedArticleUrl(rawUrl, platformType, rawTag = '') {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return '';
+  try {
+    const parsed = new URL(cleanUrl);
+    const source = UTM_SOURCE_BY_PLATFORM[platformType] || String(platformType || 'social').toLowerCase();
+    const campaign = /#?bbnresearch\b/i.test(String(rawTag || '')) ? 'bbn_research' : 'breaking';
+    parsed.searchParams.set('utm_source', source);
+    parsed.searchParams.set('utm_medium', 'social');
+    parsed.searchParams.set('utm_campaign', campaign);
+    return parsed.toString();
+  } catch {
+    return cleanUrl;
+  }
+}
+
 export async function publishToPostPulse({
   accessToken,
   headline,
@@ -500,7 +524,8 @@ export async function publishToPostPulse({
 
     if (!useLinkOnly && !attachmentPath) continue;
 
-    // Platform-specific content formatting
+    // Platform-specific content formatting with GA4 Organic Social UTMs
+    const trackedUrl = buildTrackedArticleUrl(articleUrl, acc.type, cleanTag);
     let content;
     if (useLinkOnly) {
       if (acc.type === 'X_TWITTER') {
@@ -509,20 +534,20 @@ export async function publishToPostPulse({
         const shortSummary = cleanSummary.length > maxDesc
           ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
           : cleanSummary;
-        content = `${shortSummary}\n\n${articleUrl}`;
+        content = `${shortSummary}\n\n${trackedUrl}`;
       } else if (acc.type === 'THREADS') {
-        // Threads 500-char limit
-        const maxDesc = Math.max(80, 485 - articleUrl.length);
+        // Threads 500-char limit (accounts for tracked UTM URL length)
+        const maxDesc = Math.max(80, 485 - trackedUrl.length);
         const shortSummary = cleanSummary.length > maxDesc
           ? `${cleanSummary.slice(0, maxDesc - 1).trim()}…`
           : cleanSummary;
-        content = `${shortSummary}\n\n${articleUrl}`;
+        content = `${shortSummary}\n\n${trackedUrl}`;
       } else {
         // Facebook Feed link card
-        content = `${cleanSummary}\n\n${articleUrl}`;
+        content = `${cleanSummary}\n\n${trackedUrl}`;
       }
-    } else if (acc.type === 'FACEBOOK' && articleUrl) {
-      content = `${cleanSummary}\n\n${articleUrl}${cleanTag ? `\n\n${cleanTag}` : ''}`.trim();
+    } else if (acc.type === 'FACEBOOK' && trackedUrl) {
+      content = `${cleanSummary}\n\n${trackedUrl}${cleanTag ? `\n\n${cleanTag}` : ''}`.trim();
     } else if (acc.type === 'X_TWITTER' && baseText.length > 265) {
       content = `${baseText.slice(0, 262)}...`;
     } else {

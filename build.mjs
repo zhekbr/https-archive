@@ -687,7 +687,7 @@ function buildHreflangTags(enUrl, ptUrl) {
 }
 
 // ── Generate Article HTML ──────────────────────────────────
-function generateArticlePage(post, template, lang) {
+function generateArticlePage(post, template, lang, allArticles = []) {
   const dict = I18N[lang];
   const description = post.summary || post.body.replace(/\n/g, ' ').slice(0, 160).trim();
   const canonicalUrl = `${CONFIG.baseUrl}/${lang}/news/${post.slug}`;
@@ -782,8 +782,49 @@ function generateArticlePage(post, template, lang) {
   const postParsedTags = post.parsedTags || parseTags(post.tags);
   const articleTagsHtml = formatTagPillsHtml(postParsedTags, lang);
 
+  // Build 6 related/latest articles for recirculation ("More from BBN / Leia também no BBN")
+  const currentTagSlugs = new Set(postParsedTags.map(t => t.slug));
+  const relatedCandidates = [];
+  const seenRelated = new Set([post.slug]);
+  for (const cand of allArticles.slice(0, 60)) {
+    if (!cand || !cand.slug || seenRelated.has(cand.slug)) continue;
+    seenRelated.add(cand.slug);
+    const candTags = cand.parsedTags || parseTags(cand.tags);
+    const overlap = candTags.reduce((acc, t) => acc + (currentTagSlugs.has(t.slug) ? 1 : 0), 0);
+    relatedCandidates.push({
+      slug: cand.slug,
+      title: cand.title,
+      tagLabel: candTags[0]?.label ? `#${candTags[0].label}` : (lang === 'pt' ? 'Breaking' : 'Breaking'),
+      overlap,
+    });
+  }
+  relatedCandidates.sort((a, b) => b.overlap - a.overlap);
+  const relatedPick = relatedCandidates.slice(0, 6);
+  const isPt = lang === 'pt';
+  const relatedHeading = isPt ? 'LEIA TAMBÉM NO BBN' : 'MORE FROM BBN';
+  const readMoreLabel = isPt ? 'Ler →' : 'Read →';
+  const relatedArticlesHtml = relatedPick.length > 0
+    ? `<section class="related-news-section" aria-label="${relatedHeading}">
+        <div class="related-news-header">
+          <span class="related-news-label">── ${relatedHeading}</span>
+          <a class="related-news-all" href="/${lang}/archive">${isPt ? 'Ver tudo →' : 'All news →'}</a>
+        </div>
+        <div class="related-news-grid">
+          ${relatedPick.map(rel => `
+          <a class="related-news-card" href="/${lang}/news/${esc(rel.slug)}">
+            <div class="related-news-title">${esc(rel.title)}</div>
+            <div class="related-news-meta">
+              <span>${esc(rel.tagLabel)}</span>
+              <span class="related-news-cta">${readMoreLabel}</span>
+            </div>
+          </a>`).join('')}
+        </div>
+      </section>`
+    : '';
+
   html = html.replace(/\{\{ARTICLE_BODY\}\}/g, () => articleBodyHtml);
   html = html.replace(/\{\{ARTICLE_TAGS\}\}/g, () => articleTagsHtml);
+  html = html.replace(/\{\{RELATED_ARTICLES\}\}/g, () => relatedArticlesHtml);
   html = html.replace(/\{\{SOURCE_BUTTON\}\}/g, () => sourceBtn);
   html = html.replace(/\{\{BBN_CONFIG\}\}/g, () => bbnConfigArticle);
 
@@ -1878,7 +1919,7 @@ async function build() {
         continue;
       }
       post.slug = safePostSlug;
-      const artHtml = generateArticlePage(post, articleTemplate, lang);
+      const artHtml = generateArticlePage(post, articleTemplate, lang, articles);
 
       writeFileSync(artFile, artHtml, 'utf-8');
 
